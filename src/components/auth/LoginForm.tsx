@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Mail, Lock, Loader2, AlertCircle } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { Notice } from '../ui/Notice';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface LoginFormProps {
@@ -44,7 +45,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister }) => {
           setError('Zbyt wiele nieudanych prób. Spróbuj ponownie później.');
           break;
         default:
-          setError(err.message || 'Wystąpił błąd logowania.');
+          setError(firebaseError.message || 'Wystąpił błąd logowania.');
       }
     } finally {
       setIsLoading(false);
@@ -52,82 +53,65 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister }) => {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {error && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      {error && <Notice tone="error" compact>{error}</Notice>}
 
-      <div className="space-y-1.5">
-        <label htmlFor="email" className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+      <div>
+        <label htmlFor="email" className="field-label">
           E-mail
         </label>
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
-            <Mail className="w-5 h-5" />
-          </span>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={isLoading}
-            placeholder="twoj@email.com"
-            className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 transition-all disabled:opacity-50"
-            required
-          />
-        </div>
+        <input
+          id="email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={isLoading}
+          placeholder="twoj@email.com"
+          className="field py-2.5"
+          required
+        />
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="password" className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
+      <div>
+        <label htmlFor="password" className="field-label">
           Hasło
         </label>
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
-            <Lock className="w-5 h-5" />
-          </span>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={isLoading}
-            placeholder="••••••••"
-            className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-base text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 transition-all disabled:opacity-50"
-            required
-          />
-        </div>
+        <input
+          id="password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          disabled={isLoading}
+          placeholder="••••••••"
+          className="field py-2.5"
+          required
+        />
       </div>
 
-      <button
-        type="submit"
-        disabled={isLoading}
-        className="w-full py-3.5 px-4 flex justify-center items-center font-bold text-sm text-white rounded-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] transition-all shadow-md shadow-indigo-500/10 disabled:opacity-50 cursor-pointer"
-      >
+      <button type="submit" disabled={isLoading} className="btn-primary w-full py-3">
         {isLoading ? (
           <>
-            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-            Logowanie...
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            Logowanie…
           </>
         ) : (
           'Zaloguj się'
         )}
       </button>
 
-      <div className="text-center pt-2">
-        <span className="text-xs text-slate-400">Nie masz jeszcze konta?</span>{' '}
+      <p className="text-center text-sm text-ink-soft">
+        Nie masz jeszcze konta?{' '}
         <button
           type="button"
           onClick={onSwitchToRegister}
           disabled={isLoading}
-          className="text-xs font-bold text-indigo-600 hover:text-indigo-500 focus:outline-none transition-colors cursor-pointer"
+          className="cursor-pointer font-semibold text-basil underline-offset-4 hover:underline"
         >
           Zarejestruj się
         </button>
-      </div>
+      </p>
     </form>
   );
 };

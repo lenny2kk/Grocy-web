@@ -13,17 +13,9 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { 
-  Trash2, 
-  Loader2,
-  BookOpen,
-  ShoppingCart,
-  PlusCircle,
-  X,
-  CheckCircle,
-  AlertCircle,
-  AlertTriangle
-} from 'lucide-react';
+import { Trash2, Loader2, ShoppingCart, Plus, X, Check } from 'lucide-react';
+import { PageHeader } from '../ui/PageHeader';
+import { Notice, DatabaseErrorNotice } from '../ui/Notice';
 
 interface Ingredient {
   name: string;
@@ -41,7 +33,7 @@ interface Recipe {
 export const RecipeListContainer: React.FC = () => {
   const { user, userProfile, loading: authLoading, profileError } = useAuth();
   const [recipes, setRecipes] = useState<Recipe[]>([]);
-  const [pantryItems, setPantryItems] = useState<{ name: string }[]>([]);
+  const [pantryItems, setPantryItems] = useState<{ name: string; quantity: number }[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Local operation states
@@ -58,15 +50,17 @@ export const RecipeListContainer: React.FC = () => {
   const [isCopying, setIsCopying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
 
   useEffect(() => {
     if (authLoading || !userProfile?.currentFamilyId) return;
 
     const pantryRef = collection(db, 'families', userProfile.currentFamilyId, 'pantry');
     const unsubscribe = onSnapshot(pantryRef, (snapshot) => {
-      const list: { name: string }[] = [];
+      const list: { name: string; quantity: number }[] = [];
       snapshot.forEach((docSnap) => {
-        list.push({ name: docSnap.data().name || '' });
+        const data = docSnap.data();
+        list.push({ name: data.name || '', quantity: Number(data.quantity) || 0 });
       });
       setPantryItems(list);
     }, (err) => {
@@ -245,256 +239,303 @@ export const RecipeListContainer: React.FC = () => {
 
   const displayError = profileError || firestoreError;
 
+  // Składnik liczy się jako „masz”, tylko jeśli w spiżarni jest go więcej niż zero
+  const pantryNames = new Set(pantryItems.filter((p) => p.quantity > 0).map((p) => p.name.trim().toLowerCase()));
+  const hasInPantry = (ingName: string) => pantryNames.has(ingName.trim().toLowerCase());
+
+  // Zamknięcie okna klawiszem Escape
+  useEffect(() => {
+    if (!activeRecipeForCart) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isCopying) setActiveRecipeForCart(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeRecipeForCart, isCopying]);
+
   return (
-    <div className="space-y-6 animate-fadeIn relative">
-      {/* Title */}
-      <div>
-        <h2 className="text-xl font-extrabold text-slate-900">Przepisy</h2>
-        <p className="text-xs text-slate-500 mt-1">Stwórz bazę dań i jednym kliknięciem dodawaj składniki do zakupów</p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Przepisy"
+        lede="Zapisz ulubione dania, a brakujące składniki dodasz do zakupów jednym kliknięciem."
+      />
 
-      {successMsg && (
-        <div className="flex items-center gap-2 p-4 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm animate-fadeIn">
-          <CheckCircle className="w-5 h-5 shrink-0" />
-          <span>{successMsg}</span>
-        </div>
-      )}
+      {successMsg && <Notice tone="success">{successMsg}</Notice>}
+      {displayError && <DatabaseErrorNotice message={displayError} />}
 
-      {error && (
-        <div className="flex items-center gap-2 p-4 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[300px_1fr] lg:gap-8">
+        {/* Form to add recipe */}
+        <aside className="lg:sticky lg:top-0">
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            aria-expanded={showForm}
+            aria-controls="recipe-add-form"
+            className="btn-secondary w-full lg:hidden"
+          >
+            {showForm ? <X className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+            {showForm ? 'Zamknij' : 'Nowy przepis'}
+          </button>
 
-      {/* Firestore or Profile Error Notification */}
-      {displayError && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 border border-rose-100 text-rose-700 text-sm animate-fadeIn">
-          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-500" />
-          <div>
-            <p className="font-bold text-slate-800">Wykryto błąd bazy danych Firebase</p>
-            <p className="text-xs mt-1 font-mono text-rose-600 break-all">{displayError}</p>
-            <p className="text-xs mt-2 text-slate-500 leading-normal">
-              Upewnij się, że wgrałeś poprawne reguły zabezpieczeń Firestore (Firestore Security Rules) zezwalające zalogowanym użytkownikom na odczyt/zapis w ścieżkach <code>/users/&#123;userId&#125;</code> oraz <code>/families/&#123;familyId&#125;</code>.
-            </p>
-          </div>
-        </div>
-      )}
+          <div id="recipe-add-form" className={`panel mt-3 space-y-4 p-5 lg:mt-0 ${showForm ? 'block' : 'hidden lg:block'}`}>
+            <h2 className="section-title">Nowy przepis</h2>
 
-      {/* Grid: Add Form & List */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Form to Add Recipe */}
-        <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 lg:col-span-1 shadow-sm shadow-slate-100">
-          <div className="flex items-center gap-2 text-indigo-650">
-            <BookOpen className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-slate-800">Dodaj Przepis</h3>
-          </div>
+            {error && <Notice tone="error" compact>{error}</Notice>}
 
-          <form onSubmit={handleAddRecipe} className="space-y-4">
-            <div>
-              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                Nazwa Przepisu
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="np. Spaghetti Bolognese"
-                className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="text-[10px] font-bold text-slate-550 uppercase tracking-wider block mb-1">
-                Opis / Instrukcja (opcjonalnie)
-              </label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="np. Ugotuj makaron, dodaj sos..."
-                rows={2}
-                className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all resize-none"
-              />
-            </div>
-
-            {/* Sub-form: Add Ingredient to list */}
-            <div className="border-t border-slate-100 pt-3 space-y-2">
-              <label className="text-[10px] font-bold text-slate-550 uppercase tracking-wider block">
-                Dodaj Składnik do przepisu
-              </label>
-              
-              <div className="space-y-2">
+            <form onSubmit={handleAddRecipe} className="space-y-4">
+              <div>
+                <label htmlFor="recipe-name" className="field-label">
+                  Nazwa
+                </label>
                 <input
+                  id="recipe-name"
                   type="text"
-                  value={currentIngName}
-                  onChange={(e) => setCurrentIngName(e.target.value)}
-                  placeholder="Nazwa składnika (np. Makaron)"
-                  className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="np. Spaghetti Bolognese"
+                  className="field"
+                  required
                 />
-
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="number"
-                    step="any"
-                    value={currentIngQty}
-                    onChange={(e) => setCurrentIngQty(e.target.value)}
-                    placeholder="Ilość"
-                    className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all"
-                  />
-                  <select
-                    value={currentIngUnit}
-                    onChange={(e) => setCurrentIngUnit(e.target.value)}
-                    className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all cursor-pointer"
-                  >
-                    <option value="szt.">szt.</option>
-                    <option value="l">l</option>
-                    <option value="kg">kg</option>
-                    <option value="g">g</option>
-                    <option value="opak.">opak.</option>
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleAddIngredientRow}
-                  className="w-full py-1.5 flex justify-center items-center gap-1 bg-slate-55 border border-slate-200 text-indigo-605 hover:bg-slate-100 rounded-lg text-xs font-bold cursor-pointer"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" /> Dodaj składnik
-                </button>
               </div>
-            </div>
 
-            {/* List of currently added ingredients */}
-            {ingredients.length > 0 && (
-              <div className="bg-slate-50 rounded-xl p-3 border border-slate-150 space-y-1.5 max-h-36 overflow-y-auto">
-                <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">Składniki w przepisie:</span>
-                {ingredients.map((ing, idx) => (
-                  <div key={idx} className="flex justify-between items-center text-xs p-1.5 bg-white border border-slate-100 rounded-md">
-                    <span className="text-slate-800 truncate pr-2 font-bold">{ing.name}</span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-slate-500 font-extrabold">{ing.quantity} {ing.unit}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveIngredientRow(idx)}
-                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+              <div>
+                <label htmlFor="recipe-desc" className="field-label">
+                  Jak przygotować <span className="font-normal text-ink-faint">(opcjonalnie)</span>
+                </label>
+                <textarea
+                  id="recipe-desc"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="np. Ugotuj makaron, dodaj sos..."
+                  rows={3}
+                  className="field resize-y"
+                />
+              </div>
+
+              {/* Ingredients sub-form */}
+              <fieldset className="space-y-2 border-t border-line pt-4">
+                <legend className="field-label float-left w-full">Składniki</legend>
+
+                {ingredients.length > 0 && (
+                  <ul className="clear-both space-y-1.5 pb-1">
+                    {ingredients.map((ing, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-paper py-1.5 pl-3 pr-1 text-sm"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                        <span className="truncate font-semibold">{ing.name}</span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          <span className="tabular-nums text-ink-soft">
+                            {ing.quantity} {ing.unit}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveIngredientRow(idx)}
+                            className="icon-btn-danger h-7 w-7"
+                            aria-label={`Usuń składnik: ${ing.name}`}
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="clear-both space-y-2">
+                  <label htmlFor="ing-name" className="sr-only">
+                    Nazwa składnika
+                  </label>
+                  <input
+                    id="ing-name"
+                    type="text"
+                    value={currentIngName}
+                    onChange={(e) => setCurrentIngName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddIngredientRow();
+                      }
+                    }}
+                    placeholder="Nazwa składnika (np. Makaron)"
+                    className="field"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label htmlFor="ing-qty" className="sr-only">
+                      Ilość składnika
+                    </label>
+                    <input
+                      id="ing-qty"
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      value={currentIngQty}
+                      onChange={(e) => setCurrentIngQty(e.target.value)}
+                      placeholder="Ilość"
+                      className="field"
+                    />
+                    <label htmlFor="ing-unit" className="sr-only">
+                      Jednostka składnika
+                    </label>
+                    <select
+                      id="ing-unit"
+                      value={currentIngUnit}
+                      onChange={(e) => setCurrentIngUnit(e.target.value)}
+                      className="field"
+                    >
+                      <option value="szt.">szt.</option>
+                      <option value="l">l</option>
+                      <option value="kg">kg</option>
+                      <option value="g">g</option>
+                      <option value="opak.">opak.</option>
+                    </select>
                   </div>
-                ))}
-              </div>
-            )}
+                  <button type="button" onClick={handleAddIngredientRow} className="btn-secondary w-full py-2">
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Dodaj składnik
+                  </button>
+                </div>
+              </fieldset>
 
-            <button
-              type="submit"
-              className="w-full py-2.5 flex justify-center items-center font-bold text-xs text-white rounded-lg bg-indigo-600 hover:bg-indigo-500 transition-colors cursor-pointer shadow-sm shadow-indigo-600/10"
-            >
-              Zapisz przepis
-            </button>
-          </form>
-        </div>
+              <button type="submit" className="btn-primary w-full">
+                Zapisz przepis
+              </button>
+            </form>
+          </div>
+        </aside>
 
-        {/* Recipe List */}
-        <div className="lg:col-span-2 space-y-3">
+        {/* Recipe list */}
+        <section aria-label="Zapisane przepisy" className="min-w-0">
           {loading ? (
-            <div className="flex justify-center items-center py-12 text-slate-500">
-              <Loader2 className="w-6 h-6 animate-spin text-indigo-500 mr-2" />
+            <div className="flex items-center justify-center py-16 text-sm text-ink-soft">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin text-basil" aria-hidden="true" />
               Ładowanie przepisów...
             </div>
           ) : recipes.length === 0 ? (
-            <div className="text-center py-12 border border-dashed border-slate-300 rounded-2xl text-slate-400 bg-white shadow-sm">
-              <BookOpen className="w-8 h-8 mx-auto text-slate-355 mb-2" />
-              <p className="text-sm font-semibold text-slate-800">Brak przepisów w bazie.</p>
+            <div className="rounded-2xl border border-dashed border-line-strong px-6 py-14 text-center">
+              <p className="font-display text-lg font-bold">Brak przepisów w bazie.</p>
+              <p className="mt-1 text-sm text-ink-soft">Zapisz pierwsze danie razem ze składnikami.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {recipes.map((recipe) => (
-                <div
-                  key={recipe.id}
-                  className="bg-white border border-slate-200/60 hover:border-slate-300 shadow-sm shadow-slate-100/50 rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all group"
-                >
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-start gap-2">
-                      <h4 className="font-extrabold text-slate-800 text-base leading-tight truncate">{recipe.name}</h4>
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {recipes.map((recipe) => {
+                const ings = recipe.ingredients ?? [];
+                const missing = ings.filter((ing) => !hasInPantry(ing.name)).length;
+                return (
+                  <article key={recipe.id} className="panel flex flex-col p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-display text-xl font-bold leading-tight tracking-[-0.01em]">{recipe.name}</h3>
                       <button
                         onClick={() => handleDeleteRecipe(recipe.id)}
-                        className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-100 transition-all cursor-pointer shrink-0"
+                        className="icon-btn-danger -mr-2 -mt-1"
                         title="Usuń przepis"
+                        aria-label={`Usuń przepis: ${recipe.name}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
-                    {recipe.description && (
-                      <p className="text-xs text-slate-500 leading-relaxed line-clamp-3">
-                        {recipe.description}
-                      </p>
-                    )}
-                    
-                    {/* Ingredients detail */}
-                    <div className="pt-2">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Składniki:</span>
-                      <ul className="text-xs text-slate-600 space-y-1">
-                        {recipe.ingredients?.map((ing, idx) => (
-                          <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
-                            <span className="truncate pr-2 font-bold">{ing.name}</span>
-                            <span className="text-slate-500 font-extrabold shrink-0">{ing.quantity} {ing.unit}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
 
-                  {/* Magic Cart Button */}
-                  <div className="border-t border-slate-100 pt-3">
-                    <button
-                      onClick={() => setActiveRecipeForCart(recipe)}
-                      className="w-full py-2.5 flex items-center justify-center gap-1.5 font-bold text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-600 border border-indigo-200/30 hover:border-indigo-550 hover:text-white transition-all cursor-pointer shadow-sm"
-                    >
-                      <ShoppingCart className="w-4 h-4" />
+                    {recipe.description && (
+                      <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-ink-soft">{recipe.description}</p>
+                    )}
+
+                    <ul className="mt-4 flex-1 divide-y divide-line border-y border-line text-sm">
+                      {ings.map((ing, idx) => {
+                        const owned = hasInPantry(ing.name);
+                        return (
+                          <li key={idx} className="flex items-center justify-between gap-3 py-2">
+                            <span className={`flex min-w-0 items-center gap-2 ${owned ? 'text-ink-faint' : 'font-semibold text-ink'}`}>
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                                  owned ? 'bg-basil-tint text-basil' : 'border border-line-strong'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {owned && <Check className="h-3 w-3" strokeWidth={3} />}
+                              </span>
+                              <span className="truncate">{ing.name}</span>
+                              {owned && <span className="sr-only">(masz w spiżarni)</span>}
+                            </span>
+                            <span className="shrink-0 tabular-nums text-ink-soft">
+                              {ing.quantity} {ing.unit}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    <p className="mt-3 text-[13px] text-ink-faint">
+                      {ings.length === 0
+                        ? 'Brak składników.'
+                        : missing === 0
+                          ? 'Masz w spiżarni wszystkie składniki.'
+                          : `Brakuje ${missing} z ${ings.length} składników.`}
+                    </p>
+
+                    <button onClick={() => setActiveRecipeForCart(recipe)} className="btn-secondary mt-3 w-full">
+                      <ShoppingCart className="h-4 w-4" aria-hidden="true" />
                       Dodaj do listy zakupów
                     </button>
-                  </div>
-                </div>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
-      {/* Magic Cart Selection Modal */}
+      {/* Choose shopping list */}
       {activeRecipeForCart && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
-          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 shadow-2xl space-y-4">
-            <div className="flex justify-between items-start">
+        <div
+          className="fixed inset-0 z-50 flex animate-fadeIn items-end justify-center bg-ink/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => !isCopying && setActiveRecipeForCart(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cart-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm animate-sheetUp rounded-t-3xl bg-surface p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-3xl sm:pb-6"
+          >
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-extrabold text-slate-800 text-base leading-tight">Magiczny Koszyk</h3>
-                <p className="text-xs text-slate-500 mt-1">Gdzie dodać składniki z przepisu: <strong>{activeRecipeForCart.name}</strong>?</p>
+                <h2 id="cart-dialog-title" className="font-display text-xl font-bold">
+                  Dodaj składniki do zakupów
+                </h2>
+                <p className="mt-1 text-sm text-ink-soft">
+                  Gdzie dodać składniki z przepisu: <strong className="text-ink">{activeRecipeForCart.name}</strong>?
+                </p>
               </div>
               <button
                 onClick={() => setActiveRecipeForCart(null)}
-                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer"
+                className="icon-btn -mr-2 -mt-1"
+                aria-label="Zamknij"
+                disabled={isCopying}
               >
-                <X className="w-4 h-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="space-y-2 pt-2">
-              <button
-                onClick={() => handleMagicCopyIngredients('private')}
-                disabled={isCopying}
-                className="w-full py-3 px-4 flex items-center justify-center gap-2 text-sm font-bold text-slate-750 bg-slate-55 border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer disabled:opacity-50"
-              >
-                Lista Prywatna
-              </button>
-              
+            <p className="mt-4 text-[13px] text-ink-faint">
+              O składniki, które już masz w spiżarni, zapytamy osobno.
+            </p>
+
+            <div className="mt-4 grid gap-2">
               <button
                 onClick={() => handleMagicCopyIngredients('family')}
                 disabled={isCopying}
-                className="w-full py-3 px-4 flex items-center justify-center gap-2 text-sm font-bold text-white rounded-xl bg-indigo-650 hover:bg-indigo-600 transition-all cursor-pointer disabled:opacity-50"
+                className="btn-primary w-full py-3"
+                autoFocus
               >
-                {isCopying ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lista Rodzinna'}
+                {isCopying ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Dodawanie" /> : 'Lista rodzinna'}
+              </button>
+              <button
+                onClick={() => handleMagicCopyIngredients('private')}
+                disabled={isCopying}
+                className="btn-secondary w-full py-3"
+              >
+                Lista prywatna
               </button>
             </div>
           </div>

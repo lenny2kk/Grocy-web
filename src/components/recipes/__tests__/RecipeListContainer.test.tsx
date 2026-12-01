@@ -140,7 +140,7 @@ describe('RecipeListContainer', () => {
     // Magic Cart modal should pop up
     expect(screen.getByText(/Gdzie dodać składniki/)).toBeInTheDocument();
 
-    const familyListBtn = screen.getByText('Lista Rodzinna');
+    const familyListBtn = screen.getByText('Lista rodzinna');
 
     await act(async () => {
       fireEvent.click(familyListBtn);

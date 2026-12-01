@@ -15,17 +15,9 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { 
-  Trash2, 
-  User, 
-  Users, 
-  Loader2,
-  ShoppingCart,
-  CheckSquare,
-  Square,
-  PackageCheck,
-  AlertTriangle
-} from 'lucide-react';
+import { Trash2, User, Users, Loader2, PackageCheck, Check, Plus, X } from 'lucide-react';
+import { PageHeader } from '../ui/PageHeader';
+import { Notice, DatabaseErrorNotice } from '../ui/Notice';
 
 interface ShoppingItem {
   id: string;
@@ -51,6 +43,7 @@ export const ShoppingListContainer: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const [showForm, setShowForm] = useState(false);
 
   const getListPath = () => {
     if (!user || !userProfile) return null;
@@ -254,217 +247,225 @@ export const ShoppingListContainer: React.FC = () => {
 
   const displayError = profileError || firestoreError;
 
+  const toBuy = items.filter((item) => !item.checked);
+  const inCart = items.filter((item) => item.checked);
+
+  const renderRow = (item: ShoppingItem) => (
+    <li key={item.id} className="flex items-center gap-1 py-1 pl-1 pr-2 sm:pr-3">
+      <button
+        onClick={() => handleToggleCheck(item.id, item.checked)}
+        role="checkbox"
+        aria-checked={item.checked}
+        aria-label={item.checked ? `Odznacz: ${item.name}` : `Zaznacz jako kupione: ${item.name}`}
+        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full"
+      >
+        <span
+          className={`flex h-[22px] w-[22px] items-center justify-center rounded-full border-2 transition-colors ${
+            item.checked ? 'border-basil bg-basil text-white' : 'border-line-strong bg-surface hover:border-basil'
+          }`}
+        >
+          {item.checked && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />}
+        </span>
+      </button>
+
+      <div className="min-w-0 flex-1 py-2">
+        <span
+          className={`block truncate text-[15px] ${
+            item.checked ? 'text-ink-faint line-through decoration-ink-faint/60' : 'font-semibold text-ink'
+          }`}
+        >
+          {item.name}
+        </span>
+        {activeTab === 'family' && item.addedBy && (
+          <span className="mt-0.5 block text-[13px] text-ink-faint">Dodał(a): {item.addedBy}</span>
+        )}
+      </div>
+
+      <span className={`shrink-0 text-sm tabular-nums ${item.checked ? 'text-ink-faint' : 'font-semibold text-ink-soft'}`}>
+        {item.quantity} {item.unit}
+      </span>
+      <button
+        onClick={() => handleDeleteItem(item.id)}
+        className="icon-btn-danger ml-1"
+        title="Usuń"
+        aria-label={`Usuń z listy: ${item.name}`}
+      >
+        <Trash2 className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </li>
+  );
+
   return (
-    <div className="space-y-6 animate-fadeIn h-full overflow-y-auto scrolling-touch pr-1">
-      {/* Title */}
-      <div className="shrink-0">
-        <h2 className="text-xl font-extrabold text-slate-900">Lista Zakupów</h2>
-        <p className="text-xs text-slate-500 mt-1">Zarządzaj artykułami do kupienia w czasie rzeczywistym</p>
-      </div>
-
-      {/* Selector Tabs */}
-      <div className="flex p-1 bg-slate-100 border border-slate-200/80 rounded-xl shrink-0">
-        <button
-          onClick={() => setActiveTab('private')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'private'
-              ? 'bg-white text-slate-900 border border-slate-200/30 shadow-sm'
-              : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <User className="w-4 h-4" />
-          Prywatna
-        </button>
-        <button
-          onClick={() => setActiveTab('family')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'family'
-              ? 'bg-white text-slate-900 border border-slate-200/30 shadow-sm'
-              : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          Rodzinna
-        </button>
-      </div>
-
-      {/* Firestore or Profile Error Notification */}
-      {displayError && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 border border-rose-100 text-rose-700 text-sm animate-fadeIn shrink-0">
-          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-500" />
-          <div>
-            <p className="font-bold text-slate-800">Wykryto błąd bazy danych Firebase</p>
-            <p className="text-xs mt-1 font-mono text-rose-600 break-all">{displayError}</p>
-            <p className="text-xs mt-2 text-slate-500 leading-normal">
-              Upewnij się, że wgrałeś poprawne reguły zabezpieczeń Firestore (Firestore Security Rules) zezwalające zalogowanym użytkownikom na odczyt/zapis w ścieżkach <code>/users/&#123;userId&#125;</code> oraz <code>/families/&#123;familyId&#125;</code>.
-            </p>
-          </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="Lista zakupów"
+        lede={
+          activeTab === 'family'
+            ? 'Wspólna lista całej rodziny. Zmiany widać od razu u wszystkich.'
+            : 'Twoja prywatna lista. Nikt poza Tobą jej nie widzi.'
+        }
+      >
+        {/* Selector tabs */}
+        <div className="flex w-full rounded-xl bg-line-track p-1 sm:w-auto" role="group" aria-label="Wybierz listę">
+          <button
+            onClick={() => setActiveTab('private')}
+            aria-pressed={activeTab === 'private'}
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-none ${
+              activeTab === 'private' ? 'bg-white text-ink shadow-sm' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            <User className="h-4 w-4" aria-hidden="true" />
+            Prywatna
+          </button>
+          <button
+            onClick={() => setActiveTab('family')}
+            aria-pressed={activeTab === 'family'}
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-none ${
+              activeTab === 'family' ? 'bg-white text-ink shadow-sm' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            <Users className="h-4 w-4" aria-hidden="true" />
+            Rodzinna
+          </button>
         </div>
-      )}
+      </PageHeader>
 
-      {/* Grid: Form & List */}
-      <div className="flex flex-col lg:grid lg:grid-cols-3 gap-6">
+      {displayError && <DatabaseErrorNotice message={displayError} />}
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[300px_1fr] lg:gap-8">
         {/* Form to add */}
-        <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 lg:col-span-1 shadow-sm shadow-slate-100 shrink-0">
-          <div className="flex items-center gap-2 text-indigo-600">
-            <ShoppingCart className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-slate-800">Dodaj do listy</h3>
-          </div>
+        <aside className="lg:sticky lg:top-0">
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            aria-expanded={showForm}
+            aria-controls="shopping-add-form"
+            className="btn-secondary w-full lg:hidden"
+          >
+            {showForm ? <X className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+            {showForm ? 'Zamknij' : 'Dodaj do listy'}
+          </button>
 
-          {error && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 text-xs">
-              {error}
-            </div>
-          )}
+          <div id="shopping-add-form" className={`panel mt-3 space-y-4 p-5 lg:mt-0 ${showForm ? 'block' : 'hidden lg:block'}`}>
+            <h2 className="section-title">Dodaj do listy</h2>
 
-          <form onSubmit={handleAddItem} className="space-y-3">
-            <div>
-              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                Nazwa artykułu
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="np. Chleb, Masło"
-                className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all"
-                required
-              />
-            </div>
+            {error && <Notice tone="error" compact>{error}</Notice>}
 
-            <div className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleAddItem} className="space-y-3">
               <div>
-                <label className="text-[10px] font-bold text-slate-555 uppercase tracking-wider block mb-1">
-                  Ilość
+                <label htmlFor="shopping-name" className="field-label">
+                  Nazwa
                 </label>
                 <input
-                  type="number"
-                  step="any"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  placeholder="1"
-                  className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all"
+                  id="shopping-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="np. Chleb, Masło"
+                  className="field"
                   required
                 />
               </div>
 
-              <div>
-                <label className="text-[10px] font-bold text-slate-555 uppercase tracking-wider block mb-1">
-                  Jednostka
-                </label>
-                <select
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-655 transition-all cursor-pointer"
-                >
-                  <option value="szt.">szt.</option>
-                  <option value="l">l</option>
-                  <option value="kg">kg</option>
-                  <option value="g">g</option>
-                  <option value="opak.">opak.</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="shopping-qty" className="field-label">
+                    Ilość
+                  </label>
+                  <input
+                    id="shopping-qty"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0"
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    placeholder="1"
+                    className="field"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="shopping-unit" className="field-label">
+                    Jednostka
+                  </label>
+                  <select id="shopping-unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="field">
+                    <option value="szt.">szt.</option>
+                    <option value="l">l</option>
+                    <option value="kg">kg</option>
+                    <option value="g">g</option>
+                    <option value="opak.">opak.</option>
+                  </select>
+                </div>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={isAdding}
-              className="w-full mt-2 py-2.5 flex justify-center items-center font-bold text-xs text-white rounded-lg bg-indigo-600 hover:bg-indigo-500 transition-colors disabled:opacity-50 cursor-pointer shadow-sm shadow-indigo-600/10"
-            >
-              {isAdding ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Dodaj pozycję'}
-            </button>
-          </form>
-        </div>
-
-        {/* Items List */}
-        <div className="lg:col-span-2 space-y-4">
-          {items.some(i => i.checked) && (
-            <button
-              onClick={handleCheckoutCheckedItems}
-              disabled={isCheckingOut}
-              className="w-full py-2.5 px-4 flex justify-center items-center gap-2 font-bold text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 hover:border-emerald-300 rounded-xl transition-all cursor-pointer disabled:opacity-50 shadow-sm shrink-0"
-            >
-              {isCheckingOut ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Przenoszenie...
-                </>
-              ) : (
-                <>
-                  <PackageCheck className="w-4 h-4" />
-                  Kupione: Przenieś zaznaczone do spiżarni
-                </>
-              )}
-            </button>
-          )}
-
-          <div className="pb-[calc(theme(spacing.24)+env(safe-area-inset-bottom))] md:pb-8">
-            {loading ? (
-              <div className="flex justify-center items-center py-12 text-slate-500">
-                <Loader2 className="w-6 h-6 animate-spin text-indigo-500 mr-2" />
-                Ładowanie listy...
-              </div>
-            ) : items.length === 0 ? (
-              <div className="text-center py-12 border border-dashed border-slate-300 rounded-2xl text-slate-400 bg-white shadow-sm">
-                <ShoppingCart className="w-8 h-8 mx-auto text-slate-350 mb-2" />
-                <p className="text-sm font-semibold text-slate-800">Brak pozycji na tej liście zakupów.</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`flex items-center justify-between p-4 rounded-xl border transition-all ${
-                      item.checked
-                        ? 'bg-slate-100/60 border-slate-200/40 opacity-60 shadow-none'
-                        : 'bg-white border-slate-200/60 hover:border-slate-300 shadow-sm shadow-slate-100/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <button
-                        onClick={() => handleToggleCheck(item.id, item.checked)}
-                        className="text-slate-400 hover:text-indigo-650 transition-colors cursor-pointer shrink-0"
-                      >
-                        {item.checked ? (
-                          <CheckSquare className="w-5 h-5 text-indigo-650" />
-                        ) : (
-                          <Square className="w-5 h-5 text-slate-350 hover:text-slate-450" />
-                        )}
-                      </button>
-                      <div className="min-w-0">
-                        <span
-                          className={`text-sm font-bold truncate block ${
-                            item.checked ? 'line-through text-slate-400 font-medium' : 'text-slate-800'
-                          }`}
-                        >
-                          {item.name}
-                        </span>
-                        {activeTab === 'family' && item.addedBy && (
-                          <span className="text-[10px] text-slate-400 font-medium block mt-0.5">
-                            Dodał(a): {item.addedBy}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-4 shrink-0">
-                      <span className={`text-xs font-bold ${item.checked ? 'text-slate-405' : 'text-slate-600'}`}>
-                        {item.quantity} {item.unit}
-                      </span>
-                      <button
-                        onClick={() => handleDeleteItem(item.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-100 transition-colors cursor-pointer"
-                        title="Usuń"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+              <button type="submit" disabled={isAdding} className="btn-primary w-full">
+                {isAdding ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Dodawanie" /> : 'Dodaj pozycję'}
+              </button>
+            </form>
           </div>
-        </div>
+        </aside>
+
+        {/* Items list */}
+        <section aria-label="Pozycje na liście" className="min-w-0 space-y-6">
+          {loading ? (
+            <div className="flex items-center justify-center py-16 text-sm text-ink-soft">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin text-basil" aria-hidden="true" />
+              Ładowanie listy...
+            </div>
+          ) : items.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line-strong px-6 py-14 text-center">
+              <p className="font-display text-lg font-bold">Lista jest pusta</p>
+              <p className="mt-1 text-sm text-ink-soft">
+                Dopisz coś ręcznie albo dodaj składniki z przepisu w zakładce Przepisy.
+              </p>
+            </div>
+          ) : (
+            <>
+              {toBuy.length > 0 ? (
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink-soft">
+                    Do kupienia <span className="tabular-nums text-ink-faint">{toBuy.length}</span>
+                  </h2>
+                  <ul className="panel divide-y divide-line">{toBuy.map(renderRow)}</ul>
+                </div>
+              ) : (
+                <p className="rounded-2xl bg-basil-tint px-5 py-4 text-sm font-semibold text-basil-dark">
+                  Wszystko z listy jest już w koszyku.
+                </p>
+              )}
+
+              {inCart.length > 0 && (
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <h2 className="text-sm font-semibold text-ink-soft">
+                      W koszyku <span className="tabular-nums text-ink-faint">{inCart.length}</span>
+                    </h2>
+                  </div>
+                  <ul className="divide-y divide-line rounded-2xl border border-line bg-surface/60">{inCart.map(renderRow)}</ul>
+
+                  <button
+                    onClick={handleCheckoutCheckedItems}
+                    disabled={isCheckingOut}
+                    className="btn-primary mt-3 w-full"
+                  >
+                    {isCheckingOut ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        Przenoszenie...
+                      </>
+                    ) : (
+                      <>
+                        <PackageCheck className="h-4 w-4" aria-hidden="true" />
+                        Kupione: przenieś do spiżarni ({inCart.length})
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
       </div>
     </div>
   );

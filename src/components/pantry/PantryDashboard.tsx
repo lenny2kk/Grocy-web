@@ -12,18 +12,26 @@ import {
   orderBy 
 } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { 
-  Plus, 
-  Minus, 
-  Trash2, 
-  Search, 
-  AlertTriangle, 
-  CheckCircle2, 
-  XCircle,
-  Loader2,
-  PackagePlus,
-  Layers
-} from 'lucide-react';
+import { Plus, Minus, Trash2, Search, Loader2, X } from 'lucide-react';
+import { PageHeader } from '../ui/PageHeader';
+import { Notice, DatabaseErrorNotice } from '../ui/Notice';
+import { StockGauge, getStockTone } from '../ui/StockGauge';
+
+type Filter = 'all' | 'restock' | 'out';
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'Wszystkie' },
+  { id: 'restock', label: 'Do uzupełnienia' },
+  { id: 'out', label: 'Brak' },
+];
+
+const pluralProducts = (n: number) => {
+  if (n === 1) return 'produkt';
+  const lastTwo = n % 100;
+  const last = n % 10;
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'produkty';
+  return 'produktów';
+};
 
 interface PantryItem {
   id: string;
@@ -47,6 +55,8 @@ export const PantryDashboard: React.FC = () => {
   const [minQuantity, setMinQuantity] = useState('0');
   const [error, setError] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [showForm, setShowForm] = useState(false);
 
   useEffect(() => {
     // If auth is still loading, wait
@@ -117,7 +127,6 @@ export const PantryDashboard: React.FC = () => {
     e.preventDefault();
     setError(null);
     setIsAdding(true);
-    setLoading(true); // Ensure main loader or add loader is set while adding
 
     try {
       const familyId = userProfile?.currentFamilyId;
@@ -158,7 +167,6 @@ export const PantryDashboard: React.FC = () => {
     } finally {
       // 1. Zresetuj stan ładowania w bloku finally
       setIsAdding(false);
-      setLoading(false);
     }
   };
 
@@ -192,237 +200,253 @@ export const PantryDashboard: React.FC = () => {
     }
   };
 
-  const getStatus = (item: PantryItem) => {
-    if (item.quantity === 0) {
-      return {
-        label: 'Brak',
-        className: 'bg-rose-50 text-rose-700 border border-rose-200',
-        icon: <XCircle className="w-3.5 h-3.5" />
-      };
-    }
-    if (item.quantity <= item.minQuantity) {
-      return {
-        label: 'Niski stan',
-        className: 'bg-amber-50 text-amber-700 border border-amber-200',
-        icon: <AlertTriangle className="w-3.5 h-3.5" />
-      };
-    }
-    return {
-      label: 'W porządku',
-      className: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
-      icon: <CheckCircle2 className="w-3.5 h-3.5" />
-    };
+  const counts: Record<Filter, number> = {
+    all: items.length,
+    restock: items.filter((i) => getStockTone(i.quantity, i.minQuantity) !== 'ok').length,
+    out: items.filter((i) => getStockTone(i.quantity, i.minQuantity) === 'out').length,
   };
+  const needsRestockCount = counts.restock;
 
-  const filteredItems = items.filter(item => 
-    item.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const filteredItems = items.filter((item) => {
+    if (!item.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
+    const tone = getStockTone(item.quantity, item.minQuantity);
+    if (filter === 'restock') return tone !== 'ok';
+    if (filter === 'out') return tone === 'out';
+    return true;
+  });
 
   const displayError = profileError || firestoreError;
 
   return (
-    <div className="space-y-6 animate-fadeIn">
-      {/* Title & Search bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-extrabold text-slate-900">Spiżarnia</h2>
-          <p className="text-xs text-slate-500 mt-1">Stan zapasów w Twoim gospodarstwie domowym</p>
-        </div>
-
-        {/* Search */}
-        <div className="relative">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
-            <Search className="w-4 h-4" />
-          </span>
+    <div className="space-y-8">
+      <PageHeader
+        title="Spiżarnia"
+        lede={
+          items.length === 0
+            ? 'Co masz w domu i czego zaczyna brakować.'
+            : needsRestockCount === 0
+              ? `${items.length} ${pluralProducts(items.length)}, wszystkiego wystarczy.`
+              : `${items.length} ${pluralProducts(items.length)}, ${needsRestockCount} do uzupełnienia.`
+        }
+      >
+        <div className="relative w-full sm:w-72">
+          <label htmlFor="pantry-search" className="sr-only">
+            Szukaj produktu
+          </label>
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" aria-hidden="true" />
           <input
-            type="text"
+            id="pantry-search"
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Szukaj produktu..."
-            className="w-full sm:w-64 pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-base text-slate-950 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:border-indigo-650 transition-all shadow-sm shadow-slate-100/40"
+            className="field pl-9"
           />
         </div>
-      </div>
+      </PageHeader>
 
-      {/* Firestore or Profile Error Notification */}
-      {displayError && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-rose-50 border border-rose-100 text-rose-700 text-sm animate-fadeIn">
-          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-rose-500" />
-          <div>
-            <p className="font-bold text-slate-800">Błąd bazy danych Firebase</p>
-            <p className="text-xs mt-1 font-mono text-rose-600 break-all">{displayError}</p>
-            <p className="text-xs mt-2 text-slate-500 leading-normal">
-              Upewnij się, że wgrałeś poprawne reguły zabezpieczeń Firestore (Firestore Security Rules) w konsoli Firebase. Stworzyłem dla Ciebie plik <code>firestore.rules</code> w głównym katalogu projektu z gotowymi regułami do skopiowania.
-            </p>
-          </div>
-        </div>
-      )}
+      {displayError && <DatabaseErrorNotice message={displayError} />}
 
-      {/* Grid: Form & List */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Add Product Form */}
-        <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 lg:col-span-1 shadow-sm shadow-slate-100">
-          <div className="flex items-center gap-2 text-indigo-600">
-            <PackagePlus className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-slate-800">Dodaj Produkt</h3>
-          </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[300px_1fr] lg:gap-8">
+        {/* Add product */}
+        <aside className="lg:sticky lg:top-0">
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            aria-expanded={showForm}
+            aria-controls="pantry-add-form"
+            className="btn-secondary w-full lg:hidden"
+          >
+            {showForm ? <X className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+            {showForm ? 'Zamknij' : 'Dodaj produkt'}
+          </button>
 
-          {error && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 text-xs">
-              {error}
-            </div>
-          )}
+          <div id="pantry-add-form" className={`panel mt-3 space-y-4 p-5 lg:mt-0 ${showForm ? 'block' : 'hidden lg:block'}`}>
+            <h2 className="section-title">Dodaj produkt</h2>
 
-          <form onSubmit={handleCreateProduct} className="space-y-3">
-            <div>
-              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-                Nazwa Produktu
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="np. Mleko, Ryż"
-                className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-650 transition-all"
-                required
-              />
-            </div>
- 
-            <div className="grid grid-cols-2 gap-2">
+            {error && <Notice tone="error" compact>{error}</Notice>}
+
+            <form onSubmit={handleCreateProduct} className="space-y-3">
               <div>
-                <label className="text-[10px] font-bold text-slate-555 uppercase tracking-wider block mb-1">
-                  Ilość
+                <label htmlFor="pantry-name" className="field-label">
+                  Nazwa
                 </label>
                 <input
-                  type="number"
-                  step="any"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  placeholder="1"
-                  className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-650 transition-all"
+                  id="pantry-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="np. Mleko, Ryż"
+                  className="field"
                   required
                 />
               </div>
- 
-              <div>
-                <label className="text-[10px] font-bold text-slate-555 uppercase tracking-wider block mb-1">
-                  Jednostka
-                </label>
-                <select
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-650 transition-all cursor-pointer"
-                >
-                  <option value="szt.">szt.</option>
-                  <option value="l">l</option>
-                  <option value="kg">kg</option>
-                  <option value="g">g</option>
-                  <option value="opak.">opak.</option>
-                </select>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pantry-qty" className="field-label">
+                    Ilość
+                  </label>
+                  <input
+                    id="pantry-qty"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0"
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    placeholder="1"
+                    className="field"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pantry-unit" className="field-label">
+                    Jednostka
+                  </label>
+                  <select id="pantry-unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="field">
+                    <option value="szt.">szt.</option>
+                    <option value="l">l</option>
+                    <option value="kg">kg</option>
+                    <option value="g">g</option>
+                    <option value="opak.">opak.</option>
+                  </select>
+                </div>
               </div>
-            </div>
- 
-            <div>
-              <label className="text-[10px] font-bold text-slate-555 uppercase tracking-wider block mb-1">
-                Minimalna Ilość (Ostrzeżenie)
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={minQuantity}
-                onChange={(e) => setMinQuantity(e.target.value)}
-                placeholder="0"
-                className="w-full px-3 py-1.5 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:border-indigo-650 transition-all"
-              />
-            </div>
 
-            <button
-              type="submit"
-              disabled={isAdding}
-              className="w-full mt-2 py-2.5 flex justify-center items-center font-bold text-xs text-white rounded-lg bg-indigo-600 hover:bg-indigo-500 transition-colors disabled:opacity-50 cursor-pointer shadow-sm shadow-indigo-600/10"
-            >
-              {isAdding ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Dodaj do spiżarni'}
-            </button>
-          </form>
-        </div>
+              <div>
+                <label htmlFor="pantry-min" className="field-label">
+                  Ostrzegaj poniżej
+                </label>
+                <input
+                  id="pantry-min"
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  min="0"
+                  value={minQuantity}
+                  onChange={(e) => setMinQuantity(e.target.value)}
+                  placeholder="0"
+                  className="field"
+                  aria-describedby="pantry-min-hint"
+                />
+                <p id="pantry-min-hint" className="mt-1.5 text-[13px] leading-snug text-ink-faint">
+                  Gdy stan spadnie do tej ilości, produkt trafi do „Do uzupełnienia”. Zostaw 0, żeby nie ostrzegać.
+                </p>
+              </div>
 
-        {/* Product List */}
-        <div className="lg:col-span-2 space-y-3">
-          {loading ? (
-            <div className="flex justify-center items-center py-12 text-slate-500">
-              <Loader2 className="w-6 h-6 animate-spin text-indigo-500 mr-2" />
-              Ładowanie spiżarni...
-            </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="text-center py-12 border border-dashed border-slate-300 rounded-2xl text-slate-400 bg-white shadow-sm">
-              <Layers className="w-8 h-8 mx-auto text-slate-350 mb-2" />
-              <p className="text-sm font-semibold text-slate-800">Twoja spiżarnia jest pusta.</p>
-              <p className="text-xs text-slate-500 mt-1">Dodaj pierwszy produkt, korzystając z formularza obok!</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {filteredItems.map((item) => {
-                const status = getStatus(item);
+              <button type="submit" disabled={isAdding} className="btn-primary w-full">
+                {isAdding ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Dodawanie" /> : 'Dodaj do spiżarni'}
+              </button>
+            </form>
+          </div>
+        </aside>
+
+        {/* Product list */}
+        <section aria-label="Produkty w spiżarni" className="min-w-0 space-y-4">
+          {items.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Filtruj produkty">
+              {FILTERS.map((f) => {
+                const active = filter === f.id;
                 return (
-                  <div 
-                    key={item.id}
-                    className="flex flex-col justify-between p-4 bg-white border border-slate-200/60 rounded-2xl hover:border-slate-300 shadow-sm shadow-slate-100/50 transition-all group"
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilter(f.id)}
+                    aria-pressed={active}
+                    className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-semibold sm:gap-2 sm:px-3.5 sm:text-sm transition-colors ${
+                      active
+                        ? 'border-ink bg-ink text-white'
+                        : 'border-line bg-surface text-ink-soft hover:border-line-strong hover:text-ink'
+                    }`}
                   >
-                    <div className="flex justify-between items-start gap-2">
-                      <div className="min-w-0">
-                        <h4 className="font-extrabold text-slate-800 truncate text-base">{item.name}</h4>
-                        <div className="flex items-center gap-1.5 mt-2">
-                          <span className={`flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full ${status.className}`}>
-                            {status.icon}
-                            {status.label}
-                          </span>
-                          {item.minQuantity > 0 && (
-                            <span className="text-[10px] text-slate-400 font-bold">
-                              (Min: {item.minQuantity} {item.unit})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Delete */}
-                      <button
-                        onClick={() => handleDeleteItem(item.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-100 md:opacity-0 group-hover:opacity-100 transition-all cursor-pointer shrink-0"
-                        title="Usuń"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Controls */}
-                    <div className="flex items-center justify-between border-t border-slate-100 mt-4 pt-3">
-                      <span className="text-sm font-bold text-slate-600">
-                        Stan: <span className="text-slate-900 font-extrabold">{item.quantity}</span> {item.unit}
-                      </span>
-                      <div className="flex items-center gap-1 bg-slate-55 border border-slate-200 rounded-xl p-0.5">
-                        <button
-                          onClick={() => handleUpdateQty(item.id, item.quantity, -1)}
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition-colors cursor-pointer"
-                          disabled={item.quantity <= 0}
-                          title="Zmniejsz"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleUpdateQty(item.id, item.quantity, 1)}
-                          className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition-colors cursor-pointer"
-                          title="Zwiększ"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                    {f.label}
+                    <span className={`tabular-nums ${active ? 'text-white/70' : 'text-ink-faint'}`}>{counts[f.id]}</span>
+                  </button>
                 );
               })}
             </div>
           )}
-        </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-16 text-sm text-ink-soft">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin text-basil" aria-hidden="true" />
+              Ładowanie spiżarni...
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line-strong px-6 py-14 text-center">
+              {items.length === 0 ? (
+                <>
+                  <p className="font-display text-lg font-bold">Spiżarnia jest pusta</p>
+                  <p className="mt-1 text-sm text-ink-soft">Dodaj pierwszy produkt, a tutaj zobaczysz, ile go zostało.</p>
+                </>
+              ) : (
+                <>
+                  <p className="font-display text-lg font-bold">Nic tu nie pasuje</p>
+                  <p className="mt-1 text-sm text-ink-soft">
+                    {search ? `Brak produktów pasujących do „${search}”.` : 'Żaden produkt nie ma takiego stanu.'}
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+            <ul className="panel divide-y divide-line overflow-hidden">
+              {filteredItems.map((item) => {
+                const tone = getStockTone(item.quantity, item.minQuantity);
+                return (
+                  <li key={item.id} className="group flex items-center gap-3 px-4 py-4 sm:gap-5 sm:px-5">
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-2 flex items-baseline justify-between gap-3">
+                        <h3 className="min-w-0 break-words text-base font-semibold leading-snug">{item.name}</h3>
+                        {tone !== 'ok' && (
+                          <span className={`shrink-0 text-[13px] font-semibold ${tone === 'out' ? 'text-tomato' : 'text-mustard'}`}>
+                            {tone === 'out' ? 'Brak' : 'Kończy się'}
+                          </span>
+                        )}
+                      </div>
+                      <StockGauge quantity={item.quantity} minQuantity={item.minQuantity} />
+                      <p className="mt-2 text-[13px] text-ink-soft">
+                        Stan: <strong className="font-semibold tabular-nums text-ink">{item.quantity}</strong> {item.unit}
+                        {item.minQuantity > 0 && (
+                          <span className="text-ink-faint">, min. {item.minQuantity}</span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center rounded-xl border border-line bg-paper p-0.5">
+                      <button
+                        onClick={() => handleUpdateQty(item.id, item.quantity, -1)}
+                        className="icon-btn hover:bg-surface"
+                        disabled={item.quantity <= 0}
+                        title="Zmniejsz"
+                        aria-label={`Zmniejsz: ${item.name}`}
+                      >
+                        <Minus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        onClick={() => handleUpdateQty(item.id, item.quantity, 1)}
+                        className="icon-btn hover:bg-surface"
+                        title="Zwiększ"
+                        aria-label={`Zwiększ: ${item.name}`}
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <button
+                      onClick={() => handleDeleteItem(item.id)}
+                      className="icon-btn-danger md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
+                      title="Usuń"
+                      aria-label={`Usuń: ${item.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -48,7 +48,7 @@ describe('SettingsContainer', () => {
       (globalThis as any).triggerSnapshot([]);
     });
 
-    expect(screen.getByText('Ustawienia & Profil')).toBeInTheDocument();
+    expect(screen.getByText('Ustawienia')).toBeInTheDocument();
     expect(screen.getByText('user123')).toBeInTheDocument();
 
     const copyBtn = screen.getByTitle('Kopiuj ID Użytkownika');
@@ -145,7 +145,7 @@ describe('SettingsContainer', () => {
       ]);
     });
 
-    expect(screen.getByText('Członkowie Rodziny')).toBeInTheDocument();
+    expect(screen.getByText('Członkowie rodziny')).toBeInTheDocument();
     expect(screen.getByText('2 osoby')).toBeInTheDocument();
     expect(screen.getByText((_content, element) => element?.textContent === 'Gospodarz User (Ty)')).toBeInTheDocument();
     expect(screen.getByText('Pomocnik User')).toBeInTheDocument();

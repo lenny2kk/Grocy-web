@@ -3,15 +3,103 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
-    /* Premium iOS Light background, system grey text */
-    @apply bg-slate-50 text-slate-900 antialiased min-h-screen selection:bg-indigo-500/20 selection:text-indigo-900;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    @apply bg-paper text-ink font-sans antialiased min-h-screen selection:bg-basil/20;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4 {
+    @apply text-ink;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.basil.DEFAULT');
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+  }
+}
+
+@layer components {
+  /* Nagłówek ekranu */
+  .page-title {
+    @apply font-display text-[28px] sm:text-[34px] font-bold leading-[1.1] tracking-[-0.02em];
+  }
+  .page-lede {
+    @apply mt-2 text-[15px] leading-relaxed text-ink-soft max-w-prose;
+  }
+  .section-title {
+    @apply font-display text-lg font-bold tracking-[-0.01em];
+  }
+
+  /* Powierzchnie */
+  .panel {
+    @apply rounded-2xl border border-line bg-surface;
+  }
+
+  /* Formularze */
+  .field-label {
+    @apply mb-1.5 block text-[13px] font-semibold text-ink-soft;
+  }
+  .field {
+    @apply w-full rounded-[10px] border border-line bg-surface px-3 py-2 text-base text-ink transition-colors
+      placeholder:text-sm placeholder:text-ink-faint
+      hover:border-line-strong
+      focus:border-basil focus:outline-none focus:ring-2 focus:ring-basil/20
+      disabled:opacity-50;
+  }
+  select.field {
+    @apply cursor-pointer;
+  }
+
+  /* Przyciski */
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-sm font-semibold transition-colors
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-basil text-white hover:bg-basil-dark;
+  }
+  .btn-secondary {
+    @apply btn border border-line bg-surface text-ink hover:border-line-strong hover:bg-paper;
+  }
+  .btn-danger {
+    @apply btn border border-tomato/25 bg-tomato-tint text-tomato hover:border-tomato/40;
+  }
+  .icon-btn {
+    @apply inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-faint transition-colors
+      hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .icon-btn-danger {
+    @apply icon-btn hover:bg-tomato-tint hover:text-tomato;
   }
 }
 
 html, body {
   max-width: 100%;
   overflow-x: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  /* Archivo w lekko zwężonej szerokości – jak nadruk na etykiecie produktu */
+  .font-display {
+    font-stretch: 85%;
+  }
 }

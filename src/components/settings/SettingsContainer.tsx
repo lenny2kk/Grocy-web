@@ -3,18 +3,17 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { doc, updateDoc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { 
-  Copy, 
-  Check, 
-  Users, 
-  User, 
-  Mail, 
-  LogOut, 
-  Share2,
-  AlertCircle,
-  Loader2,
-  Smile
-} from 'lucide-react';
+import { Copy, Check, LogOut, Share2, Loader2 } from 'lucide-react';
+import { PageHeader } from '../ui/PageHeader';
+import { Notice } from '../ui/Notice';
+
+const pluralPeople = (n: number) => {
+  if (n === 1) return 'osoba';
+  const lastTwo = n % 100;
+  const last = n % 10;
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'osoby';
+  return 'osób';
+};
 
 interface FamilyMember {
   uid: string;
@@ -80,29 +79,17 @@ export const SettingsContainer: React.FC = () => {
 
   if (profileError) {
     return (
-      <div className="space-y-6 animate-fadeIn">
-        <div>
-          <h2 className="text-xl font-extrabold text-slate-900">Ustawienia & Profil</h2>
-          <p className="text-xs text-slate-500 mt-1">Błąd konfiguracji</p>
-        </div>
-        
-        <div className="flex flex-col items-center justify-center p-6 bg-white border border-rose-200 rounded-3xl shadow-sm text-center space-y-4">
-          <div className="p-3 bg-rose-50 text-rose-600 rounded-2xl">
-            <AlertCircle className="w-8 h-8" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-800">Nie udało się załadować profilu</h3>
-            <p className="text-xs text-slate-500 max-w-sm">
-              Firestore zablokował odczyt dokumentu użytkownika. Upewnij się, że w konsoli Firebase włączyłeś bazę Firestore oraz skonfigurowałeś reguły zabezpieczeń na odczyt/zapis.
-            </p>
-          </div>
-          <div className="text-xs font-mono p-3 bg-slate-50 border border-slate-200 rounded-xl text-rose-600 break-all max-w-md">
-            {profileError}
-          </div>
-          <button
-            onClick={() => signOutUser()}
-            className="px-4 py-2 font-bold text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-          >
+      <div className="space-y-8">
+        <PageHeader title="Ustawienia" />
+        <div className="panel max-w-xl space-y-4 p-6">
+          <h2 className="section-title">Nie udało się wczytać Twojego profilu</h2>
+          <p className="text-sm leading-relaxed text-ink-soft">
+            Baza danych nie pozwoliła odczytać Twojego konta. Sprawdź, czy w konsoli Firebase włączona jest baza Firestore
+            i czy reguły bezpieczeństwa pozwalają na odczyt i zapis.
+          </p>
+          <p className="break-all rounded-lg bg-tomato-tint p-3 font-mono text-xs text-tomato">{profileError}</p>
+          <button onClick={() => signOutUser()} className="btn-secondary">
+            <LogOut className="h-4 w-4" aria-hidden="true" />
             Wyloguj się
           </button>
         </div>
@@ -112,15 +99,11 @@ export const SettingsContainer: React.FC = () => {
 
   if (!userProfile) {
     return (
-      <div className="space-y-6 animate-fadeIn">
-        <div>
-          <h2 className="text-xl font-extrabold text-slate-900">Ustawienia & Profil</h2>
-          <p className="text-xs text-slate-500 mt-1">Wczytywanie informacji...</p>
-        </div>
-        
-        <div className="flex flex-col items-center justify-center py-16 bg-white border border-slate-200/60 rounded-3xl shadow-sm">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mb-2" />
-          <p className="text-xs font-medium text-slate-500">Pobieranie profilu użytkownika z bazy danych...</p>
+      <div className="space-y-8">
+        <PageHeader title="Ustawienia" />
+        <div className="flex items-center justify-center py-16 text-sm text-ink-soft">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-basil" aria-hidden="true" />
+          Pobieranie profilu użytkownika...
         </div>
       </div>
     );
@@ -185,201 +168,204 @@ export const SettingsContainer: React.FC = () => {
 
   const isPrivateAccount = userProfile.currentFamilyId === user.uid;
 
-  return (
-    <div className="space-y-6 animate-fadeIn">
-      {/* Title */}
-      <div>
-        <h2 className="text-xl font-extrabold text-slate-900">Ustawienia & Profil</h2>
-        <p className="text-xs text-slate-500 mt-1">Zarządzaj swoim profilem oraz współdzieleniem bazy danych</p>
+  const initial = (userProfile.displayName || userProfile.email || '?').trim().charAt(0).toUpperCase();
+
+  const renderCopyRow = ({ label, hint, value, type, title }: { label: string; hint: string; value: string; type: 'userId' | 'familyId'; title: string }) => (
+    <div className="flex items-center gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-ink">{label}</p>
+        <p className="text-[13px] text-ink-faint">{hint}</p>
+        <p className="mt-1 truncate font-mono text-[13px] text-ink-soft">{value}</p>
       </div>
-
-      {/* Profile Card */}
-      <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 shadow-sm shadow-slate-100">
-        <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-          <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-indigo-650">
-            <User className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-800">{userProfile.displayName}</h3>
-            <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-              <Mail className="w-3.5 h-3.5" /> {userProfile.email}
-            </p>
-          </div>
-        </div>
-
-        {/* Status Badge */}
-        <div className="flex items-center justify-between">
-          <span className="text-xs text-slate-500">Tryb Aplikacji:</span>
-          <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-            isPrivateAccount 
-              ? 'bg-amber-50 text-amber-700 border border-amber-200' 
-              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-          }`}>
-            {isPrivateAccount ? 'Konto Prywatne' : 'Konto Współdzielone'}
-          </span>
-        </div>
-      </div>
-
-      {/* Copy IDs Box */}
-      <div className="space-y-3">
-        {/* User ID */}
-        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-white border border-slate-250 shadow-sm shadow-slate-100">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-slate-555 uppercase tracking-wider">Mój Numer ID Użytkownika</p>
-            <p className="text-xs font-mono text-indigo-650 truncate mt-1">{userProfile.uid}</p>
-          </div>
-          <button
-            onClick={() => handleCopy(userProfile.uid, 'userId')}
-            className="p-2 rounded-lg hover:bg-slate-50 text-slate-400 hover:text-slate-700 transition-colors border border-slate-100 cursor-pointer"
-            title="Kopiuj ID Użytkownika"
-          >
-            {copiedType === 'userId' ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-          </button>
-        </div>
-
-        {/* Family ID */}
-        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-white border border-slate-250 shadow-sm shadow-slate-100">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-slate-555 uppercase tracking-wider">Aktualny ID Rodziny</p>
-            <p className="text-xs font-mono text-emerald-650 truncate mt-1">{userProfile.currentFamilyId}</p>
-          </div>
-          <button
-            onClick={() => handleCopy(userProfile.currentFamilyId, 'familyId')}
-            className="p-2 rounded-lg hover:bg-slate-50 text-slate-400 hover:text-slate-700 transition-colors border border-slate-100 cursor-pointer"
-            title="Kopiuj ID Rodziny"
-          >
-            {copiedType === 'familyId' ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Family Operations */}
-      <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 shadow-sm shadow-slate-100">
-        <div className="flex items-center gap-2 text-indigo-650">
-          <Users className="w-5 h-5" />
-          <h3 className="text-sm font-bold text-slate-800">Grupa Rodzinna</h3>
-        </div>
-
-        {error && (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {success && (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-600 text-xs">
-            <Check className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{success}</span>
-          </div>
-        )}
-
-        {/* Join Family Form */}
-        <form onSubmit={handleJoinFamily} className="space-y-3">
-          <p className="text-xs text-slate-500">
-            Aby połączyć się z kimś w rodzinę, poproś tę osobę o podanie jej numeru ID i wklej go poniżej:
-          </p>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={familyInputId}
-              onChange={(e) => setFamilyInputId(e.target.value)}
-              placeholder="Wklej ID innego użytkownika"
-              disabled={isLoading}
-              className="flex-grow pl-3 pr-3 py-2 text-base bg-slate-55 border border-slate-200 rounded-lg text-slate-900 placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-indigo-650 transition-all disabled:opacity-50"
-              required
-            />
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="px-4 py-2 font-bold text-xs text-white rounded-lg bg-indigo-600 hover:bg-indigo-500 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-            >
-              {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
-              Dołącz
-            </button>
-          </div>
-        </form>
-
-        {/* Leave Family Action */}
-        {!isPrivateAccount && (
-          <div className="border-t border-slate-100 pt-4">
-            <p className="text-xs text-slate-500 mb-3">
-              Jesteś podłączony do innej rodziny. W każdej chwili możesz ją opuścić i wrócić do bazy prywatnej.
-            </p>
-            <button
-              type="button"
-              onClick={handleLeaveFamily}
-              disabled={isLoading}
-              className="w-full py-2.5 font-bold text-xs text-rose-600 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all cursor-pointer"
-            >
-              {isLoading ? 'Opuszczanie...' : 'Opuść rodzinę i wróć do bazy prywatnej'}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Family Members List Card */}
-      <div className="bg-white border border-slate-200/60 rounded-2xl p-5 space-y-4 shadow-sm shadow-slate-100">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 text-emerald-600">
-            <Smile className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-slate-800">Członkowie Rodziny</h3>
-          </div>
-          <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-            {members.length} {members.length === 1 ? 'osoba' : 'osoby'}
-          </span>
-        </div>
-
-        {membersError ? (
-          <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{membersError}</span>
-          </div>
-        ) : loadingMembers ? (
-          <div className="flex items-center justify-center py-4 text-xs text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-600 mr-2" />
-            Wczytywanie członków rodziny...
-          </div>
+      <button onClick={() => handleCopy(value, type)} className="btn-secondary shrink-0 px-3 py-2" title={title}>
+        {copiedType === type ? (
+          <>
+            <Check className="h-4 w-4 text-basil" aria-hidden="true" />
+            <span>Skopiowano</span>
+          </>
         ) : (
-          <div className="space-y-2">
-            {members.map((m) => {
-              const isMe = m.uid === user.uid;
-              const isHost = m.uid === userProfile.currentFamilyId;
-              return (
-                <div key={m.uid} className="flex items-center justify-between p-3 rounded-xl bg-slate-55 border border-slate-200/40">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-800 truncate">
-                      {m.displayName} {isMe && <span className="text-indigo-650 font-bold">(Ty)</span>}
-                    </p>
-                    <p className="text-[10px] text-slate-400 truncate mt-0.5">{m.email}</p>
-                  </div>
-                  <div className="shrink-0 pl-2">
-                    {isHost ? (
-                      <span className="text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
-                        Gospodarz
-                      </span>
-                    ) : (
-                      <span className="text-[9px] font-bold bg-slate-100 text-slate-650 border border-slate-200 px-2 py-0.5 rounded-full">
-                        Członek
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <>
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            <span>Kopiuj</span>
+          </>
         )}
-      </div>
+      </button>
+    </div>
+  );
 
-      {/* Logout button */}
-      <div className="pt-2">
-        <button
-          onClick={() => signOutUser()}
-          className="w-full py-3 px-4 flex justify-center items-center gap-2 font-bold text-slate-700 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer text-sm shadow-sm"
-        >
-          <LogOut className="w-4 h-4 text-slate-500" />
-          Wyloguj się
-        </button>
+  return (
+    <div className="space-y-8">
+      <PageHeader title="Ustawienia" lede="Twoje konto i wspólna spiżarnia z rodziną." />
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-8">
+        <div className="space-y-6">
+          {/* Profile */}
+          <section className="panel p-5" aria-labelledby="profile-title">
+            <h2 id="profile-title" className="sr-only">
+              Profil
+            </h2>
+            <div className="flex items-center gap-4">
+              <span
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-basil-tint font-display text-xl font-bold text-basil"
+                aria-hidden="true"
+              >
+                {initial}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold">{userProfile.displayName}</p>
+                <p className="truncate text-sm text-ink-soft">{userProfile.email}</p>
+              </div>
+            </div>
+            <p className="mt-4 rounded-xl bg-paper px-4 py-3 text-sm text-ink-soft">
+              {isPrivateAccount ? (
+                <>
+                  <strong className="font-semibold text-ink">Konto prywatne.</strong> Spiżarnia i przepisy są tylko Twoje.
+                </>
+              ) : (
+                <>
+                  <strong className="font-semibold text-ink">Konto współdzielone.</strong> Korzystasz ze spiżarni rodziny.
+                </>
+              )}
+            </p>
+
+            <div className="mt-2 divide-y divide-line">
+              {renderCopyRow({
+                label: "Mój numer ID użytkownika",
+                hint: "Twój osobisty identyfikator.",
+                value: userProfile.uid,
+                type: "userId",
+                title: "Kopiuj ID Użytkownika",
+              })}
+              {renderCopyRow({
+                label: "ID rodziny",
+                hint: "Wyślij go bliskim, żeby dołączyli do tej spiżarni.",
+                value: userProfile.currentFamilyId,
+                type: "familyId",
+                title: "Kopiuj ID Rodziny",
+              })}
+            </div>
+          </section>
+
+          <button onClick={() => signOutUser()} className="btn-secondary hidden w-full py-3 lg:flex">
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Wyloguj się
+          </button>
+        </div>
+
+        <div className="space-y-6">
+          {/* Family group */}
+          <section className="panel space-y-4 p-5" aria-labelledby="family-title">
+            <div>
+              <h2 id="family-title" className="section-title">
+                Dołącz do rodziny
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+                Poproś domownika o jego ID rodziny i wklej je poniżej. Od tej chwili będziecie widzieć tę samą spiżarnię,
+                przepisy i listę rodzinną.
+              </p>
+            </div>
+
+            {error && <Notice tone="error" compact>{error}</Notice>}
+            {success && <Notice tone="success" compact>{success}</Notice>}
+
+            <form onSubmit={handleJoinFamily} className="flex gap-2">
+              <label htmlFor="family-id" className="sr-only">
+                ID rodziny
+              </label>
+              <input
+                id="family-id"
+                type="text"
+                value={familyInputId}
+                onChange={(e) => setFamilyInputId(e.target.value)}
+                placeholder="Wklej ID innego użytkownika"
+                disabled={isLoading}
+                className="field min-w-0 flex-1 font-mono placeholder:font-sans"
+                autoComplete="off"
+                spellCheck={false}
+                required
+              />
+              <button type="submit" disabled={isLoading} className="btn-primary shrink-0">
+                {isLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                )}
+                Dołącz
+              </button>
+            </form>
+
+            {!isPrivateAccount && (
+              <div className="space-y-3 border-t border-line pt-4">
+                <p className="text-sm text-ink-soft">
+                  Możesz w każdej chwili wrócić do własnej, prywatnej spiżarni. Dane rodziny zostaną u pozostałych.
+                </p>
+                <button type="button" onClick={handleLeaveFamily} disabled={isLoading} className="btn-danger w-full">
+                  {isLoading ? 'Opuszczanie...' : 'Opuść rodzinę i wróć do bazy prywatnej'}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Family members */}
+          <section className="panel p-5" aria-labelledby="members-title">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="members-title" className="section-title">
+                Członkowie rodziny
+              </h2>
+              <span className="text-sm text-ink-faint">
+                {members.length} {pluralPeople(members.length)}
+              </span>
+            </div>
+
+            {membersError ? (
+              <div className="mt-4">
+                <Notice tone="error" compact>{membersError}</Notice>
+              </div>
+            ) : loadingMembers ? (
+              <div className="flex items-center justify-center py-6 text-sm text-ink-soft">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-basil" aria-hidden="true" />
+                Wczytywanie członków rodziny...
+              </div>
+            ) : (
+              <ul className="mt-3 divide-y divide-line">
+                {members.map((m) => {
+                  const isMe = m.uid === user.uid;
+                  const isHost = m.uid === userProfile.currentFamilyId;
+                  return (
+                    <li key={m.uid} className="flex items-center gap-3 py-3">
+                      <span
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper font-display text-sm font-bold text-ink-soft"
+                        aria-hidden="true"
+                      >
+                        {(m.displayName || m.email || '?').charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-ink">
+                          {m.displayName} {isMe && <span className="font-normal text-ink-faint">(Ty)</span>}
+                        </p>
+                        <p className="truncate text-[13px] text-ink-faint">{m.email}</p>
+                      </div>
+                      {isHost ? (
+                        <span className="shrink-0 rounded-full bg-basil-tint px-2.5 py-0.5 text-xs font-semibold text-basil-dark">
+                          Gospodarz
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-full bg-paper px-2.5 py-0.5 text-xs font-semibold text-ink-soft">
+                          Członek
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <button onClick={() => signOutUser()} className="btn-secondary w-full py-3 lg:hidden">
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Wyloguj się
+          </button>
+        </div>
       </div>
     </div>
   );

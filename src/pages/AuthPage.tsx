@@ -10,15 +10,15 @@ export const AuthPage = () => {
     <>
       {isRegister ? (
         <AuthLayout 
-          title="Utwórz nowe konto" 
-          subtitle="Zorganizuj swoją spiżarnię i listy zakupów już dziś"
+          title="Załóż konto" 
+          subtitle="Konto przyda się, żeby dzielić spiżarnię z rodziną."
         >
           <RegisterForm onSwitchToLogin={() => setIsRegister(false)} />
         </AuthLayout>
       ) : (
         <AuthLayout 
-          title="Zaloguj się do spiżarni" 
-          subtitle="Twój domowy organizer zakupów w czasie rzeczywistym"
+          title="Zaloguj się" 
+          subtitle="Twoja spiżarnia i lista zakupów czekają."
         >
           <LoginForm onSwitchToRegister={() => setIsRegister(true)} />
         </AuthLayout>
