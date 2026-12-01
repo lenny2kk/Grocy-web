@@ -1,5 +1,6 @@
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { render, screen, act, fireEvent, within } from '@testing-library/react';
 import { PantryDashboard } from '../PantryDashboard';
+import { ToastViewport, clearToasts } from '../../ui/Toast';
 import { useAuth } from '../../../contexts/AuthContext';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 
@@ -19,6 +20,7 @@ describe('PantryDashboard', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    clearToasts();
     mocks = (globalThis as any).firebaseMocks;
     
     // Default mock of useAuth to return logged in user
@@ -217,6 +219,97 @@ describe('PantryDashboard', () => {
     });
     expect(mocks.deleteDoc).toHaveBeenCalledWith(
       expect.objectContaining({ path: 'families/family123/pantry/item-to-edit' })
+    );
+  });
+
+  const loadItems = async (items: { id: string; name: string; quantity: number; unit: string; minQuantity: number }[]) => {
+    await act(async () => {
+      (globalThis as any).triggerSnapshot(
+        items.map(({ id, ...data }) => ({ id, data: () => data }))
+      );
+    });
+  };
+
+  it('uses unit-based steps for +/- (0.1 for kg)', async () => {
+    mocks.updateDoc.mockResolvedValue(undefined);
+    render(<PantryDashboard />);
+    await loadItems([{ id: 'rice', name: 'Ryż', quantity: 1, unit: 'kg', minQuantity: 0 }]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Zwiększ'));
+    });
+    expect(mocks.updateDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'families/family123/pantry/rice' }),
+      { quantity: 1.1 }
+    );
+  });
+
+  it('deletes without a confirm dialog and restores the product with "Cofnij"', async () => {
+    mocks.deleteDoc.mockResolvedValueOnce(undefined);
+    mocks.setDoc.mockResolvedValueOnce(undefined);
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    render(
+      <>
+        <PantryDashboard />
+        <ToastViewport />
+      </>
+    );
+    await loadItems([{ id: 'milk', name: 'Mleko', quantity: 2, unit: 'l', minQuantity: 1 }]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Usuń'));
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(mocks.deleteDoc).toHaveBeenCalledWith(expect.objectContaining({ path: 'families/family123/pantry/milk' }));
+    expect(screen.getByText('Usunięto „Mleko”.')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Cofnij'));
+    });
+    expect(mocks.setDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'families/family123/pantry/milk' }),
+      { name: 'Mleko', quantity: 2, unit: 'l', minQuantity: 1 }
+    );
+  });
+
+  it('edits name and warning threshold in a dialog', async () => {
+    mocks.updateDoc.mockResolvedValueOnce(undefined);
+    render(<PantryDashboard />);
+    await loadItems([{ id: 'milk', name: 'Mleko', quantity: 3, unit: 'szt.', minQuantity: 1 }]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Edytuj: Mleko' }));
+    });
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nazwa'), { target: { value: 'Mleko 2%' } });
+    fireEvent.change(within(dialog).getByLabelText('Ostrzegaj poniżej'), { target: { value: '2' } });
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByText('Zapisz zmiany'));
+    });
+    expect(mocks.updateDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'families/family123/pantry/milk' }),
+      { name: 'Mleko 2%', quantity: 3, unit: 'szt.', minQuantity: 2 }
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('adds to an existing product instead of creating a duplicate', async () => {
+    mocks.updateDoc.mockResolvedValueOnce(undefined);
+    render(<PantryDashboard />);
+    await loadItems([{ id: 'milk', name: 'Mleko', quantity: 3, unit: 'szt.', minQuantity: 1 }]);
+
+    fireEvent.change(screen.getByPlaceholderText('np. Mleko, Ryż'), { target: { value: ' mleko' } });
+    fireEvent.change(screen.getByPlaceholderText('1'), { target: { value: '2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Dodaj do spiżarni'));
+    });
+
+    expect(mocks.addDoc).not.toHaveBeenCalled();
+    expect(mocks.updateDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'families/family123/pantry/milk' }),
+      { quantity: 5 }
     );
   });
 });

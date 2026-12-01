@@ -9,10 +9,14 @@ import {
   doc, 
   onSnapshot, 
   query, 
-  orderBy 
+  orderBy,
+  setDoc
 } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { Plus, Minus, Trash2, Search, Loader2, X } from 'lucide-react';
+import { Plus, Minus, Trash2, Search, Loader2, X, Pencil } from 'lucide-react';
+import { showToast, errorMessage } from '../ui/Toast';
+import { UNITS, stepFor, roundQty, formatQty, normalizeName } from '../../lib/units';
+import { EditPantryItemDialog } from './EditPantryItemDialog';
 import { PageHeader } from '../ui/PageHeader';
 import { Notice, DatabaseErrorNotice } from '../ui/Notice';
 import { StockGauge, getStockTone } from '../ui/StockGauge';
@@ -57,6 +61,7 @@ export const PantryDashboard: React.FC = () => {
   const [isAdding, setIsAdding] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<PantryItem | null>(null);
 
   useEffect(() => {
     // If auth is still loading, wait
@@ -148,6 +153,18 @@ export const PantryDashboard: React.FC = () => {
         throw new Error('Ilość musi być liczbą nieujemną.');
       }
 
+      // Ten sam produkt w tej samej jednostce już jest? Zwiększ jego stan zamiast tworzyć duplikat.
+      const existing = items.find((i) => normalizeName(i.name) === normalizeName(itemName) && i.unit === unit);
+      if (existing) {
+        const newQty = roundQty(existing.quantity + itemQty);
+        await updateDoc(doc(db, 'families', familyId, 'pantry', existing.id), { quantity: newQty });
+        showToast({ message: `„${existing.name}” był już w spiżarni. Nowy stan: ${formatQty(newQty)} ${existing.unit}.` });
+        setName('');
+        setQuantity('1');
+        setMinQuantity('0');
+        return;
+      }
+
       // Dane trafiają pod poprawną ścieżkę /families/${currentFamilyId}/pantry
       const pantryRef = collection(db, 'families', familyId, 'pantry');
       await addDoc(pantryRef, {
@@ -170,33 +187,50 @@ export const PantryDashboard: React.FC = () => {
     }
   };
 
-  const handleUpdateQty = async (itemId: string, currentQty: number, change: number) => {
+  const handleUpdateQty = async (item: PantryItem, direction: 1 | -1) => {
     if (!userProfile?.currentFamilyId) return;
 
-    const newQty = Math.max(0, currentQty + change);
+    const newQty = Math.max(0, roundQty(item.quantity + direction * stepFor(item.unit)));
     try {
-      const itemRef = doc(db, 'families', userProfile.currentFamilyId, 'pantry', itemId);
+      const itemRef = doc(db, 'families', userProfile.currentFamilyId, 'pantry', item.id);
       await updateDoc(itemRef, {
         quantity: newQty
       });
     } catch (err) {
       console.error('Error updating quantity:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      alert(`Nie udało się zmienić ilości: ${message}`);
+      showToast({ tone: 'error', message: `Nie udało się zmienić ilości: ${errorMessage(err)}` });
     }
   };
 
-  const handleDeleteItem = async (itemId: string) => {
+  const handleSaveEdit = async (id: string, data: Omit<PantryItem, 'id'>) => {
     if (!userProfile?.currentFamilyId) return;
-    if (!window.confirm('Czy na pewno chcesz usunąć ten produkt ze spiżarni?')) return;
+    await updateDoc(doc(db, 'families', userProfile.currentFamilyId, 'pantry', id), { ...data });
+    showToast({ message: `Zapisano zmiany: ${data.name}.` });
+  };
 
+  // Usuwa od razu, a komunikat pozwala cofnąć (zamiast okienka „Czy na pewno?”).
+  const handleDeleteItem = async (item: PantryItem) => {
+    const familyId = userProfile?.currentFamilyId;
+    if (!familyId) return;
+
+    const { id, ...data } = item;
+    const itemRef = doc(db, 'families', familyId, 'pantry', id);
     try {
-      const itemRef = doc(db, 'families', userProfile.currentFamilyId, 'pantry', itemId);
       await deleteDoc(itemRef);
+      showToast({
+        message: `Usunięto „${item.name}”.`,
+        action: {
+          label: 'Cofnij',
+          onClick: () => {
+            setDoc(itemRef, data).catch((err) =>
+              showToast({ tone: 'error', message: `Nie udało się przywrócić: ${errorMessage(err)}` })
+            );
+          },
+        },
+      });
     } catch (err) {
       console.error('Error deleting item:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      alert(`Nie udało się usunąć produktu: ${message}`);
+      showToast({ tone: 'error', message: `Nie udało się usunąć produktu: ${errorMessage(err)}` });
     }
   };
 
@@ -305,11 +339,11 @@ export const PantryDashboard: React.FC = () => {
                     Jednostka
                   </label>
                   <select id="pantry-unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="field">
-                    <option value="szt.">szt.</option>
-                    <option value="l">l</option>
-                    <option value="kg">kg</option>
-                    <option value="g">g</option>
-                    <option value="opak.">opak.</option>
+                    {UNITS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -397,7 +431,17 @@ export const PantryDashboard: React.FC = () => {
                   <li key={item.id} className="group flex items-center gap-3 px-4 py-4 sm:gap-5 sm:px-5">
                     <div className="min-w-0 flex-1">
                       <div className="mb-2 flex items-baseline justify-between gap-3">
-                        <h3 className="min-w-0 break-words text-base font-semibold leading-snug">{item.name}</h3>
+                        <h3 className="min-w-0 text-base font-semibold leading-snug">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(item)}
+                            className="group/name inline-flex cursor-pointer items-center gap-1.5 break-words text-left hover:text-basil"
+                            aria-label={`Edytuj: ${item.name}`}
+                          >
+                            {item.name}
+                            <Pencil className="h-3.5 w-3.5 shrink-0 text-ink-faint opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100" aria-hidden="true" />
+                          </button>
+                        </h3>
                         {tone !== 'ok' && (
                           <span className={`shrink-0 text-[13px] font-semibold ${tone === 'out' ? 'text-tomato' : 'text-mustard'}`}>
                             {tone === 'out' ? 'Brak' : 'Kończy się'}
@@ -406,35 +450,35 @@ export const PantryDashboard: React.FC = () => {
                       </div>
                       <StockGauge quantity={item.quantity} minQuantity={item.minQuantity} />
                       <p className="mt-2 text-[13px] text-ink-soft">
-                        Stan: <strong className="font-semibold tabular-nums text-ink">{item.quantity}</strong> {item.unit}
+                        Stan: <strong className="font-semibold tabular-nums text-ink">{formatQty(item.quantity)}</strong> {item.unit}
                         {item.minQuantity > 0 && (
-                          <span className="text-ink-faint">, min. {item.minQuantity}</span>
+                          <span className="text-ink-faint">, min. {formatQty(item.minQuantity)}</span>
                         )}
                       </p>
                     </div>
 
                     <div className="flex shrink-0 items-center rounded-xl border border-line bg-paper p-0.5">
                       <button
-                        onClick={() => handleUpdateQty(item.id, item.quantity, -1)}
+                        onClick={() => handleUpdateQty(item, -1)}
                         className="icon-btn hover:bg-surface"
                         disabled={item.quantity <= 0}
                         title="Zmniejsz"
-                        aria-label={`Zmniejsz: ${item.name}`}
+                        aria-label={`Zmniejsz o ${formatQty(stepFor(item.unit))} ${item.unit}: ${item.name}`}
                       >
                         <Minus className="h-4 w-4" aria-hidden="true" />
                       </button>
                       <button
-                        onClick={() => handleUpdateQty(item.id, item.quantity, 1)}
+                        onClick={() => handleUpdateQty(item, 1)}
                         className="icon-btn hover:bg-surface"
                         title="Zwiększ"
-                        aria-label={`Zwiększ: ${item.name}`}
+                        aria-label={`Zwiększ o ${formatQty(stepFor(item.unit))} ${item.unit}: ${item.name}`}
                       >
                         <Plus className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
 
                     <button
-                      onClick={() => handleDeleteItem(item.id)}
+                      onClick={() => handleDeleteItem(item)}
                       className="icon-btn-danger md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
                       title="Usuń"
                       aria-label={`Usuń: ${item.name}`}
@@ -448,6 +492,8 @@ export const PantryDashboard: React.FC = () => {
           )}
         </section>
       </div>
+
+      <EditPantryItemDialog item={editing} onClose={() => setEditing(null)} onSave={handleSaveEdit} />
     </div>
   );
 };

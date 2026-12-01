@@ -84,12 +84,11 @@ describe('RecipeListContainer', () => {
     );
   });
 
-  it('performs Magic Cart copying with pantry check skips correctly', async () => {
+  it('preselects only missing ingredients and copies the selection without confirm dialogs', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
-    
-    // Ingredient 1: 'Cebula' (exists in pantry, will click Cancel -> skip)
-    // Ingredient 2: 'Makaron' (does not exist in pantry -> copy)
-    confirmSpy.mockReturnValueOnce(false); // Cancel Cebula
+
+    // Ingredient 1: 'Cebula' (in pantry with stock -> unchecked by default, skipped)
+    // Ingredient 2: 'Makaron' (not in pantry -> checked by default, copied)
 
     const mockBatch = {
       set: vi.fn(),
@@ -106,7 +105,7 @@ describe('RecipeListContainer', () => {
       (globalThis as any).triggerSnapshot('pantry', [
         {
           id: 'pantry-cebula-id',
-          data: () => ({ name: 'Cebula' }),
+          data: () => ({ name: 'Cebula', quantity: 2, unit: 'szt.' }),
         },
       ]);
     });
@@ -137,8 +136,11 @@ describe('RecipeListContainer', () => {
       fireEvent.click(cartButton);
     });
 
-    // Magic Cart modal should pop up
+    // Dialog with the ingredient checklist should pop up
     expect(screen.getByText(/Gdzie dodać składniki/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Cebula/)).not.toBeChecked();
+    expect(screen.getByLabelText(/Makaron/)).toBeChecked();
+    expect(screen.getByText('W spiżarni: 2 szt.')).toBeInTheDocument();
 
     const familyListBtn = screen.getByText('Lista rodzinna');
 
@@ -146,8 +148,8 @@ describe('RecipeListContainer', () => {
       fireEvent.click(familyListBtn);
     });
 
-    // Cebula should prompt a confirm and be cancelled (skipped)
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("Cebula' znajduje się już w Twojej spiżarni"));
+    // No browser confirm dialogs anymore
+    expect(confirmSpy).not.toHaveBeenCalled();
     
     // Only Makaron (not Cebula) should be copied to family list
     expect(mockBatch.set).toHaveBeenCalledTimes(1);

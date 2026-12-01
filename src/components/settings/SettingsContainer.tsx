@@ -1,11 +1,21 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
-import { doc, updateDoc, collection, query, where, onSnapshot } from 'firebase/firestore';
+import { doc, updateDoc, collection, query, where, onSnapshot, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { Copy, Check, LogOut, Share2, Loader2 } from 'lucide-react';
+import { Copy, Check, LogOut, Share2, Loader2, UserPlus } from 'lucide-react';
 import { PageHeader } from '../ui/PageHeader';
 import { Notice } from '../ui/Notice';
+
+// Bez liter i cyfr łatwych do pomylenia (0/O, 1/I/L).
+const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const INVITE_TTL_MS = 48 * 60 * 60 * 1000;
+
+const generateInviteCode = (length = 6) => {
+  const bytes = new Uint32Array(length);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length]).join('');
+};
 
 const pluralPeople = (n: number) => {
   if (n === 1) return 'osoba';
@@ -24,7 +34,10 @@ interface FamilyMember {
 
 export const SettingsContainer: React.FC = () => {
   const { user, userProfile, profileError, signOutUser } = useAuth();
-  const [copiedType, setCopiedType] = useState<'userId' | 'familyId' | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [invite, setInvite] = useState<{ code: string; expiresAt: Date } | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [isCreatingInvite, setIsCreatingInvite] = useState(false);
   const [familyInputId, setFamilyInputId] = useState('');
   
   // Local operation states
@@ -109,40 +122,81 @@ export const SettingsContainer: React.FC = () => {
     );
   }
 
-  const handleCopy = (text: string, type: 'userId' | 'familyId') => {
-    navigator.clipboard.writeText(text);
-    setCopiedType(type);
-    setTimeout(() => setCopiedType(null), 2000);
+  const handleCopyInvite = (code: string) => {
+    navigator.clipboard
+      .writeText(code)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => setCopied(false));
+  };
+
+  // Tworzy jednorazowy kod (ważny 48 h), który domownik wpisuje, żeby dołączyć do tej spiżarni.
+  const handleCreateInvite = async () => {
+    setInviteError(null);
+    setIsCreatingInvite(true);
+    try {
+      const code = generateInviteCode();
+      const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+      await setDoc(doc(db, 'invites', code), {
+        familyId: userProfile.currentFamilyId,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+        expiresAt,
+      });
+      setInvite({ code, expiresAt });
+    } catch (err) {
+      console.error('Error creating invite:', err);
+      setInviteError(`Nie udało się utworzyć kodu: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsCreatingInvite(false);
+    }
   };
 
   const handleJoinFamily = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    const targetFamilyId = familyInputId.trim();
+    const code = familyInputId.trim().toUpperCase().replace(/\s+/g, '');
 
-    if (!targetFamilyId) {
-      setError('Wpisz ID rodziny.');
-      return;
-    }
-
-    if (targetFamilyId === userProfile.currentFamilyId) {
-      setError('Należysz już do tej rodziny.');
+    if (!code) {
+      setError('Wpisz kod zaproszenia.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const userRef = doc(db, 'users', user.uid);
-      await updateDoc(userRef, {
-        currentFamilyId: targetFamilyId
+      const inviteSnap = await getDoc(doc(db, 'invites', code));
+      if (!inviteSnap.exists()) {
+        throw new Error('Nie ma takiego kodu. Sprawdź, czy został dobrze przepisany.');
+      }
+      const inviteData = inviteSnap.data();
+      const expiresAt: Date = inviteData.expiresAt?.toDate ? inviteData.expiresAt.toDate() : new Date(inviteData.expiresAt);
+      if (!(expiresAt > new Date())) {
+        throw new Error('Ten kod już wygasł. Poproś domownika o nowy.');
+      }
+      if (inviteData.familyId === userProfile.currentFamilyId) {
+        throw new Error('Należysz już do tej rodziny.');
+      }
+
+      // Reguły Firestore sprawdzają, czy kod pasuje do rodziny i nie wygasł.
+      await updateDoc(doc(db, 'users', user.uid), {
+        currentFamilyId: inviteData.familyId,
+        joinedWithInvite: code,
       });
-      setSuccess(`Pomyślnie dołączono do rodziny o ID: ${targetFamilyId}`);
+      setSuccess('Dołączono do rodziny. Spiżarnia, przepisy i lista rodzinna są teraz wspólne.');
       setFamilyInputId('');
     } catch (err) {
       console.error('Error joining family:', err);
-      const message = err instanceof Error ? err.message : 'Wystąpił błąd podczas dołączania do rodziny.';
-      setError(message);
+      const errCode = (err as { code?: string }).code;
+      setError(
+        errCode === 'permission-denied'
+          ? 'Ten kod jest nieprawidłowy albo wygasł.'
+          : err instanceof Error
+            ? err.message
+            : 'Wystąpił błąd podczas dołączania do rodziny.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -169,29 +223,6 @@ export const SettingsContainer: React.FC = () => {
   const isPrivateAccount = userProfile.currentFamilyId === user.uid;
 
   const initial = (userProfile.displayName || userProfile.email || '?').trim().charAt(0).toUpperCase();
-
-  const renderCopyRow = ({ label, hint, value, type, title }: { label: string; hint: string; value: string; type: 'userId' | 'familyId'; title: string }) => (
-    <div className="flex items-center gap-3 py-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-ink">{label}</p>
-        <p className="text-[13px] text-ink-faint">{hint}</p>
-        <p className="mt-1 truncate font-mono text-[13px] text-ink-soft">{value}</p>
-      </div>
-      <button onClick={() => handleCopy(value, type)} className="btn-secondary shrink-0 px-3 py-2" title={title}>
-        {copiedType === type ? (
-          <>
-            <Check className="h-4 w-4 text-basil" aria-hidden="true" />
-            <span>Skopiowano</span>
-          </>
-        ) : (
-          <>
-            <Copy className="h-4 w-4" aria-hidden="true" />
-            <span>Kopiuj</span>
-          </>
-        )}
-      </button>
-    </div>
-  );
 
   return (
     <div className="space-y-8">
@@ -227,23 +258,59 @@ export const SettingsContainer: React.FC = () => {
                 </>
               )}
             </p>
+          </section>
 
-            <div className="mt-2 divide-y divide-line">
-              {renderCopyRow({
-                label: "Mój numer ID użytkownika",
-                hint: "Twój osobisty identyfikator.",
-                value: userProfile.uid,
-                type: "userId",
-                title: "Kopiuj ID Użytkownika",
-              })}
-              {renderCopyRow({
-                label: "ID rodziny",
-                hint: "Wyślij go bliskim, żeby dołączyli do tej spiżarni.",
-                value: userProfile.currentFamilyId,
-                type: "familyId",
-                title: "Kopiuj ID Rodziny",
-              })}
+          {/* Invite */}
+          <section className="panel space-y-4 p-5" aria-labelledby="invite-title">
+            <div>
+              <h2 id="invite-title" className="section-title">
+                Zaproś domownika
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+                Utwórz kod i podyktuj go albo wyślij domownikowi. Kod działa przez 48 godzin.
+              </p>
             </div>
+
+            {inviteError && <Notice tone="error" compact>{inviteError}</Notice>}
+
+            {invite ? (
+              <div className="rounded-xl bg-paper p-4">
+                <p className="text-[13px] text-ink-soft">Kod zaproszenia</p>
+                <div className="mt-1 flex items-center justify-between gap-3">
+                  <span className="font-mono text-[28px] font-bold tracking-[0.18em] text-ink">{invite.code}</span>
+                  <button
+                    onClick={() => handleCopyInvite(invite.code)}
+                    className="btn-secondary shrink-0 px-3 py-2"
+                    title="Kopiuj kod zaproszenia"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="h-4 w-4 text-basil" aria-hidden="true" />
+                        <span>Skopiowano</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        <span>Kopiuj</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="mt-2 text-[13px] text-ink-faint">
+                  Ważny do{' '}
+                  {invite.expiresAt.toLocaleString('pl-PL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.
+                </p>
+              </div>
+            ) : null}
+
+            <button onClick={handleCreateInvite} disabled={isCreatingInvite} className="btn-secondary w-full">
+              {isCreatingInvite ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+              )}
+              {invite ? 'Utwórz nowy kod' : 'Utwórz kod zaproszenia'}
+            </button>
           </section>
 
           <button onClick={() => signOutUser()} className="btn-secondary hidden w-full py-3 lg:flex">
@@ -253,15 +320,15 @@ export const SettingsContainer: React.FC = () => {
         </div>
 
         <div className="space-y-6">
-          {/* Family group */}
+          {/* Join family */}
           <section className="panel space-y-4 p-5" aria-labelledby="family-title">
             <div>
               <h2 id="family-title" className="section-title">
                 Dołącz do rodziny
               </h2>
               <p className="mt-1 text-sm leading-relaxed text-ink-soft">
-                Poproś domownika o jego ID rodziny i wklej je poniżej. Od tej chwili będziecie widzieć tę samą spiżarnię,
-                przepisy i listę rodzinną.
+                Wpisz kod zaproszenia od domownika. Od tej chwili będziecie widzieć tę samą spiżarnię, przepisy i listę
+                rodzinną.
               </p>
             </div>
 
@@ -270,18 +337,20 @@ export const SettingsContainer: React.FC = () => {
 
             <form onSubmit={handleJoinFamily} className="flex gap-2">
               <label htmlFor="family-id" className="sr-only">
-                ID rodziny
+                Kod zaproszenia
               </label>
               <input
                 id="family-id"
                 type="text"
                 value={familyInputId}
-                onChange={(e) => setFamilyInputId(e.target.value)}
-                placeholder="Wklej ID innego użytkownika"
+                onChange={(e) => setFamilyInputId(e.target.value.toUpperCase())}
+                placeholder="np. K7M2QX"
                 disabled={isLoading}
-                className="field min-w-0 flex-1 font-mono placeholder:font-sans"
+                className="field min-w-0 flex-1 font-mono uppercase tracking-[0.12em] placeholder:font-sans placeholder:normal-case placeholder:tracking-normal"
                 autoComplete="off"
+                autoCapitalize="characters"
                 spellCheck={false}
+                maxLength={12}
                 required
               />
               <button type="submit" disabled={isLoading} className="btn-primary shrink-0">

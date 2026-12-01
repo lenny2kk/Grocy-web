@@ -88,18 +88,18 @@ describe('ShoppingListContainer', () => {
     );
   });
 
-  it('shows confirmation and adds product if it exists in the pantry and user clicks OK', async () => {
+  it('shows pantry stock hint and fills the unit without asking for confirmation', async () => {
     mocks.addDoc.mockResolvedValueOnce({ id: 'doc-2' });
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, 'confirm');
 
     render(<ShoppingListContainer />);
 
-    // 1. Pantry has 'Masło'
+    // 1. Pantry has 'Masło' (1 szt., minimum 2)
     await act(async () => {
       (globalThis as any).triggerSnapshot('pantry', [
         {
           id: 'pantry-item-1',
-          data: () => ({ name: 'Masło' }),
+          data: () => ({ name: 'Masło', quantity: 1, unit: 'opak.', minQuantity: 2 }),
         },
       ]);
     });
@@ -112,52 +112,58 @@ describe('ShoppingListContainer', () => {
     const nameInput = screen.getByPlaceholderText('np. Chleb, Masło');
     const submitButton = screen.getByText('Dodaj pozycję');
 
-    fireEvent.change(nameInput, { target: { value: 'Masło' } });
-    
+    fireEvent.change(nameInput, { target: { value: 'masło' } });
+
+    // Hint with the pantry stock, unit copied from the pantry
+    expect(screen.getByText(/W spiżarni:/)).toHaveTextContent('W spiżarni: 1 opak.');
+    expect(screen.getByLabelText('Jednostka')).toHaveValue('opak.');
+
     await act(async () => {
       fireEvent.click(submitButton);
     });
 
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Masz już ten produkt w spiżarni'));
-    expect(mocks.addDoc).toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(mocks.addDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'users/user123/private_shopping_list' }),
+      expect.objectContaining({ name: 'masło', quantity: 1, unit: 'opak.' })
+    );
   });
 
-  it('shows confirmation and skips adding if it exists in the pantry and user clicks Cancel', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('increases quantity of an unchecked duplicate instead of adding a new item', async () => {
+    mocks.updateDoc.mockResolvedValueOnce(undefined);
 
     render(<ShoppingListContainer />);
 
-    // 1. Pantry has 'Masło'
     await act(async () => {
-      (globalThis as any).triggerSnapshot('pantry', [
+      (globalThis as any).triggerSnapshot('pantry', []);
+    });
+    await act(async () => {
+      (globalThis as any).triggerSnapshot('private_shopping_list', [
         {
-          id: 'pantry-item-1',
-          data: () => ({ name: 'Masło' }),
+          id: 'shop-chleb-id',
+          data: () => ({ name: 'Chleb', quantity: 1, unit: 'szt.', checked: false }),
         },
       ]);
     });
 
-    // 2. Shopping list is empty
-    await act(async () => {
-      (globalThis as any).triggerSnapshot('private_shopping_list', []);
-    });
-
     const nameInput = screen.getByPlaceholderText('np. Chleb, Masło');
-    const submitButton = screen.getByText('Dodaj pozycję');
+    const quantityInput = screen.getByPlaceholderText('1');
+    fireEvent.change(nameInput, { target: { value: ' chleb ' } });
+    fireEvent.change(quantityInput, { target: { value: '2' } });
 
-    fireEvent.change(nameInput, { target: { value: 'Masło' } });
-    
     await act(async () => {
-      fireEvent.click(submitButton);
+      fireEvent.click(screen.getByText('Dodaj pozycję'));
     });
 
-    expect(confirmSpy).toHaveBeenCalled();
     expect(mocks.addDoc).not.toHaveBeenCalled();
-    expect(nameInput).toHaveValue(''); // Field is cleared
+    expect(mocks.updateDoc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'users/user123/private_shopping_list/shop-chleb-id' }),
+      { quantity: 3 }
+    );
+    expect(nameInput).toHaveValue('');
   });
 
   it('performs checkout (transfers checked items to pantry) successfully', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     // Mock getDocs to simulate pantry fetch during checkout
     const mockPantryDocs = [

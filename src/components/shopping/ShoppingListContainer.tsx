@@ -12,12 +12,22 @@ import {
   orderBy,
   getDocs,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  setDoc
 } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import { Trash2, User, Users, Loader2, PackageCheck, Check, Plus, X } from 'lucide-react';
 import { PageHeader } from '../ui/PageHeader';
 import { Notice, DatabaseErrorNotice } from '../ui/Notice';
+import { showToast, errorMessage } from '../ui/Toast';
+import { UNITS, formatQty, normalizeName, roundQty } from '../../lib/units';
+
+interface PantrySnapshotItem {
+  name: string;
+  quantity: number;
+  unit: string;
+  minQuantity: number;
+}
 
 interface ShoppingItem {
   id: string;
@@ -32,7 +42,7 @@ export const ShoppingListContainer: React.FC = () => {
   const { user, userProfile, loading: authLoading, profileError } = useAuth();
   const [activeTab, setActiveTab] = useState<'private' | 'family'>('private');
   const [items, setItems] = useState<ShoppingItem[]>([]);
-  const [pantryItems, setPantryItems] = useState<{ name: string }[]>([]);
+  const [pantryItems, setPantryItems] = useState<PantrySnapshotItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Local operation states
@@ -57,9 +67,15 @@ export const ShoppingListContainer: React.FC = () => {
 
     const pantryRef = collection(db, 'families', userProfile.currentFamilyId, 'pantry');
     const unsubscribe = onSnapshot(pantryRef, (snapshot) => {
-      const list: { name: string }[] = [];
+      const list: PantrySnapshotItem[] = [];
       snapshot.forEach((docSnap) => {
-        list.push({ name: docSnap.data().name || '' });
+        const d = docSnap.data();
+        list.push({
+          name: d.name || '',
+          quantity: Number(d.quantity) || 0,
+          unit: d.unit || '',
+          minQuantity: Number(d.minQuantity) || 0,
+        });
       });
       setPantryItems(list);
     }, (err) => {
@@ -122,23 +138,21 @@ export const ShoppingListContainer: React.FC = () => {
       return;
     }
 
-    // Sprawdzenie czy produkt jest już w spiżarni (in-memory)
-    const existsInPantry = pantryItems.some(
-      (pantryItem) => pantryItem.name.trim().toLowerCase() === itemName.toLowerCase()
-    );
-
-    if (existsInPantry) {
-      const confirmAdd = window.confirm(
-        `Masz już ten produkt w spiżarni. Czy mimo to chcesz dodać go do listy zakupów?`
-      );
-      if (!confirmAdd) {
-        setName('');
-        return;
-      }
-    }
-
     setIsAdding(true);
     try {
+      // Ta sama pozycja (nazwa + jednostka) czeka już na liście? Zwiększ ilość zamiast dublować.
+      const duplicate = items.find(
+        (i) => !i.checked && normalizeName(i.name) === normalizeName(itemName) && i.unit === unit
+      );
+      if (duplicate) {
+        const newQty = roundQty(duplicate.quantity + itemQty);
+        await updateDoc(doc(db, listInfo.ref.path, duplicate.id), { quantity: newQty });
+        showToast({ message: `„${duplicate.name}” było już na liście. Teraz: ${formatQty(newQty)} ${duplicate.unit}.` });
+        setName('');
+        setQuantity('1');
+        return;
+      }
+
       const data = {
         name: itemName,
         quantity: itemQty,
@@ -174,15 +188,29 @@ export const ShoppingListContainer: React.FC = () => {
     }
   };
 
-  const handleDeleteItem = async (itemId: string) => {
+  // Usuwa od razu, a komunikat pozwala cofnąć.
+  const handleDeleteItem = async (item: ShoppingItem) => {
     const listInfo = getListPath();
     if (!listInfo) return;
 
+    const { id, ...data } = item;
+    const itemRef = doc(db, listInfo.ref.path, id);
     try {
-      const itemRef = doc(db, listInfo.ref.path, itemId);
       await deleteDoc(itemRef);
+      showToast({
+        message: `Usunięto „${item.name}” z listy.`,
+        action: {
+          label: 'Cofnij',
+          onClick: () => {
+            setDoc(itemRef, data).catch((err) =>
+              showToast({ tone: 'error', message: `Nie udało się przywrócić: ${errorMessage(err)}` })
+            );
+          },
+        },
+      });
     } catch (err) {
       console.error('Error deleting item:', err);
+      showToast({ tone: 'error', message: `Nie udało się usunąć pozycji: ${errorMessage(err)}` });
     }
   };
 
@@ -192,10 +220,6 @@ export const ShoppingListContainer: React.FC = () => {
 
     const checkedItems = items.filter(item => item.checked);
     if (checkedItems.length === 0) return;
-
-    if (!window.confirm(`Czy chcesz dodać te ${checkedItems.length} kupione produkty do swojej spiżarni i usunąć je z listy zakupów?`)) {
-      return;
-    }
 
     setIsCheckingOut(true);
     try {
@@ -220,7 +244,7 @@ export const ShoppingListContainer: React.FC = () => {
           const existing = pantryItemsMap.get(normName)!;
           const targetRef = doc(db, 'families', userProfile.currentFamilyId, 'pantry', existing.id);
           batch.update(targetRef, {
-            quantity: existing.quantity + item.quantity
+            quantity: roundQty(existing.quantity + item.quantity)
           });
         } else {
           const newPantryDocRef = doc(collection(db, 'families', userProfile.currentFamilyId, 'pantry'));
@@ -237,15 +261,32 @@ export const ShoppingListContainer: React.FC = () => {
       }
 
       await batch.commit();
+      showToast({
+        message:
+          checkedItems.length === 1
+            ? `Przeniesiono „${checkedItems[0].name}” do spiżarni.`
+            : `Przeniesiono ${checkedItems.length} produkty do spiżarni.`,
+      });
     } catch (err) {
       console.error('Error during checkout:', err);
-      alert('Wystąpił błąd podczas przenoszenia produktów do spiżarni.');
+      showToast({ tone: 'error', message: `Nie udało się przenieść produktów do spiżarni: ${errorMessage(err)}` });
     } finally {
       setIsCheckingOut(false);
     }
   };
 
   const displayError = profileError || firestoreError;
+
+  const pantryMatch = name.trim()
+    ? pantryItems.find((p) => normalizeName(p.name) === normalizeName(name))
+    : undefined;
+
+  // Wybranie produktu ze spiżarni podpowiada też jego jednostkę.
+  const handleNameChange = (value: string) => {
+    setName(value);
+    const match = pantryItems.find((p) => normalizeName(p.name) === normalizeName(value));
+    if (match?.unit) setUnit(match.unit);
+  };
 
   const toBuy = items.filter((item) => !item.checked);
   const inCart = items.filter((item) => item.checked);
@@ -282,10 +323,10 @@ export const ShoppingListContainer: React.FC = () => {
       </div>
 
       <span className={`shrink-0 text-sm tabular-nums ${item.checked ? 'text-ink-faint' : 'font-semibold text-ink-soft'}`}>
-        {item.quantity} {item.unit}
+        {formatQty(item.quantity)} {item.unit}
       </span>
       <button
-        onClick={() => handleDeleteItem(item.id)}
+        onClick={() => handleDeleteItem(item)}
         className="icon-btn-danger ml-1"
         title="Usuń"
         aria-label={`Usuń z listy: ${item.name}`}
@@ -360,11 +401,28 @@ export const ShoppingListContainer: React.FC = () => {
                   id="shopping-name"
                   type="text"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => handleNameChange(e.target.value)}
                   placeholder="np. Chleb, Masło"
                   className="field"
+                  list="shopping-pantry-names"
+                  autoComplete="off"
+                  aria-describedby={pantryMatch ? 'shopping-pantry-hint' : undefined}
                   required
                 />
+                <datalist id="shopping-pantry-names">
+                  {pantryItems.map((p) => (
+                    <option key={p.name} value={p.name} />
+                  ))}
+                </datalist>
+                {pantryMatch && (
+                  <p id="shopping-pantry-hint" className="mt-1.5 text-[13px] text-ink-soft">
+                    W spiżarni:{' '}
+                    <strong className={pantryMatch.quantity <= 0 ? 'text-tomato' : pantryMatch.quantity <= pantryMatch.minQuantity ? 'text-mustard' : 'text-ink'}>
+                      {formatQty(pantryMatch.quantity)} {pantryMatch.unit}
+                    </strong>
+                    {pantryMatch.quantity > pantryMatch.minQuantity && pantryMatch.quantity > 0 && ', zapas w porządku'}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -390,11 +448,11 @@ export const ShoppingListContainer: React.FC = () => {
                     Jednostka
                   </label>
                   <select id="shopping-unit" value={unit} onChange={(e) => setUnit(e.target.value)} className="field">
-                    <option value="szt.">szt.</option>
-                    <option value="l">l</option>
-                    <option value="kg">kg</option>
-                    <option value="g">g</option>
-                    <option value="opak.">opak.</option>
+                    {UNITS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

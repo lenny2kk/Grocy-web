@@ -1,34 +1,80 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Reguły dla kolekcji użytkowników (/users)
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Identyfikator rodziny zapisany w profilu zalogowanego użytkownika.
+    function myFamilyId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.currentFamilyId;
+    }
+
+    // Dostęp do danych rodziny mają tylko jej członkowie
+    // (rodzina prywatna ma ID równe UID właściciela).
+    function isFamilyMember(familyId) {
+      return signedIn() && (familyId == request.auth.uid || myFamilyId() == familyId);
+    }
+
+    function inviteDoc(code) {
+      return get(/databases/$(database)/documents/invites/$(code)).data;
+    }
+
+    // Zmiana rodziny jest dozwolona tylko gdy: rodzina się nie zmienia, użytkownik wraca
+    // do własnej (prywatnej) albo podał ważny kod zaproszenia do tej rodziny.
+    function familyChangeAllowed() {
+      return request.resource.data.currentFamilyId == resource.data.currentFamilyId
+        || request.resource.data.currentFamilyId == request.auth.uid
+        || (
+          request.resource.data.joinedWithInvite is string
+          && exists(/databases/$(database)/documents/invites/$(request.resource.data.joinedWithInvite))
+          && inviteDoc(request.resource.data.joinedWithInvite).familyId == request.resource.data.currentFamilyId
+          && inviteDoc(request.resource.data.joinedWithInvite).expiresAt > request.time
+        );
+    }
+
+    // Profile użytkowników (/users)
     match /users/{userId} {
-      // Każdy zalogowany użytkownik może odczytać profil innego użytkownika
-      // (wymagane do wyszukiwania i listowania członków rodziny)
-      allow read: if request.auth != null;
-      
-      // Zalogowany użytkownik może tworzyć i edytować tylko swój własny profil
-      allow write: if request.auth != null && request.auth.uid == userId;
-      
-      // Reguły dla prywatnej listy zakupów każdego użytkownika
+      // Własny profil oraz profile członków tej samej rodziny (lista członków w Ustawieniach).
+      allow get: if signedIn() && (request.auth.uid == userId || resource.data.currentFamilyId == myFamilyId());
+      allow list: if signedIn() && resource.data.currentFamilyId == myFamilyId();
+
+      // Nowe konto zawsze startuje jako prywatne.
+      allow create: if signedIn() && request.auth.uid == userId
+        && request.resource.data.currentFamilyId == userId;
+      allow update: if signedIn() && request.auth.uid == userId && familyChangeAllowed();
+      allow delete: if false;
+
+      // Prywatna lista zakupów – tylko właściciel.
       match /private_shopping_list/{itemId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if signedIn() && request.auth.uid == userId;
       }
     }
 
-    // Reguły dla kolekcji rodzin (/families)
+    // Dane rodziny: spiżarnia, przepisy, lista rodzinna – tylko członkowie.
     match /families/{familyId} {
-      // Pozwól na odczyt i zapis w obrębie rodziny dowolnemu zalogowanemu użytkownikowi.
-      // W wersji produkcyjnej można dodatkowo ograniczyć to do członków grupy,
-      // sprawdzając dokument użytkownika:
-      // allow read, write: if request.auth != null && 
-      //   get(/databases/$(database)/documents/users/$(request.auth.uid)).data.currentFamilyId == familyId;
-      allow read, write: if request.auth != null;
+      allow read, write: if isFamilyMember(familyId);
 
       match /{document=**} {
-        allow read, write: if request.auth != null;
+        allow read, write: if isFamilyMember(familyId);
       }
+    }
+
+    // Kody zaproszeń (/invites/{kod})
+    match /invites/{code} {
+      // Odczyt pojedynczego kodu, gdy ktoś go zna; listowania nie ma.
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Kod może utworzyć tylko członek rodziny, do której zaprasza; ważny maks. 7 dni.
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && isFamilyMember(request.resource.data.familyId)
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt < request.time + duration.value(7, 'd');
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
     }
   }
 }

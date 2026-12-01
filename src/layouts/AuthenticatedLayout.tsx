@@ -4,6 +4,7 @@ import { PantryDashboard } from '../components/pantry/PantryDashboard';
 import { ShoppingListContainer } from '../components/shopping/ShoppingListContainer';
 import { RecipeListContainer } from '../components/recipes/RecipeListContainer';
 import { SettingsContainer } from '../components/settings/SettingsContainer';
+import { ToastViewport } from '../components/ui/Toast';
 import {
   LogOut,
   Refrigerator,
@@ -99,6 +100,8 @@ export const AuthenticatedLayout = () => {
           {renderContent()}
         </div>
       </main>
+
+      <ToastViewport />
 
       {/* Mobile tab bar */}
       <nav
